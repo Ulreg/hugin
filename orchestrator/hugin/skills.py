@@ -14,8 +14,6 @@ from pydantic import (
 
 _FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n?(.*)\Z", re.DOTALL)
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-_IGNORED_FILES = {"README.md", "reference.md"}
-_IGNORED_DIRS = {"references", "system-prompts"}
 
 
 class SkillMetadata(BaseModel):
@@ -86,12 +84,7 @@ class SkillLibrary:
             self._skills = skills
             self.errors = errors
             return
-        for path in sorted(self.directory.rglob("*.md")):
-            rel_parts = path.relative_to(self.directory).parts
-            if path.name in _IGNORED_FILES or any(
-                part in _IGNORED_DIRS for part in rel_parts
-            ):
-                continue
+        for path in sorted(self.directory.rglob("SKILL.md")):
             try:
                 skill = self._load_skill(path)
             except (OSError, ValueError, yaml.YAMLError) as exc:
