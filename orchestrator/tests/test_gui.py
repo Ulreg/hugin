@@ -137,3 +137,41 @@ def test_task_plan_requires_active_scope(client):
 def test_authentication_required(client):
     response = client.get("/")
     assert response.status_code == 401
+
+
+def test_skills_page(client):
+    response = client.get("/skills", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "log-review" in response.text
+    assert "Upload skill" in response.text
+
+
+def test_upload_skill(client, tmp_path):
+    content = """---
+name: new-skill
+description: New test skill
+version: "1.0.0"
+triggers: [new]
+---
+New skill reference.
+"""
+    response = client.post(
+        "/skills/upload",
+        files={"file": ("new-skill.md", content, "text/markdown")},
+        auth=("operator", "test-password"),
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert "new-skill" in response.text
+    assert (tmp_path / "new-skill.md").exists()
+
+
+def test_upload_invalid_skill(client, tmp_path):
+    response = client.post(
+        "/skills/upload",
+        files={"file": ("bad.md", "not frontmatter", "text/markdown")},
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 400
+    assert "frontmatter" in response.text
+    assert not (tmp_path / "bad.md").exists()

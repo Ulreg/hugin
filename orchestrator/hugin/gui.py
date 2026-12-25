@@ -3,14 +3,14 @@ import secrets
 from pathlib import Path
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from jinja2 import DictLoader, Environment
 from psycopg.rows import dict_row
 
 from .orchestration import ApprovalRequired, Orchestrator, ScopeEntry
-from .skills import SkillLibrary
+from .skills import SkillLibrary, parse_skill
 
 DASHBOARD_QUERY = """
 SELECT
@@ -49,6 +49,8 @@ WHERE engagement_id = %s AND status = 'active'
 ORDER BY pattern
 """
 
+MAX_SKILL_BYTES = 1_000_000
+
 TEMPLATES = {
     "base.html": """<!doctype html>
 <html>
@@ -64,6 +66,7 @@ TEMPLATES = {
     .card { border: 1px solid #ccc; padding: 1rem; min-width: 120px; }
     .card strong { display: block; font-size: 1.8rem; }
     .error { color: #b00020; }
+    .success { color: #006400; }
     pre { background: #f4f4f4; padding: 1rem; overflow: auto; }
     label { display: block; margin: .7rem 0; }
     input, select { display: block; margin-top: .25rem; min-width: 280px; }
@@ -76,6 +79,7 @@ TEMPLATES = {
     <a href="/findings">Findings</a>
     <a href="/coverage">Coverage</a>
     <a href="/tasks">Plan task</a>
+    <a href="/skills">Skills</a>
   </nav>
   <main>
     <h1>{{ title }}</h1>
@@ -141,7 +145,14 @@ TEMPLATES = {
     </select>
   </label>
   <label>Intent <input name="intent" required></label>
-  <label>Skill name (optional) <input name="skill_name"></label>
+  <label>Skill
+    <select name="skill_name">
+      <option value="">Auto-detect</option>
+      {% for skill in skills %}
+        <option value="{{ skill.name }}">{{ skill.name }} ({{ skill.version }})</option>
+      {% endfor %}
+    </select>
+  </label>
   <button type="submit">Plan task</button>
 </form>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
@@ -152,14 +163,38 @@ TEMPLATES = {
 {% endif %}
 {% endblock %}
 """,
+    "skills.html": """{% extends "base.html" %}
+{% block content %}
+{% if uploaded %}<p class="success">Uploaded skill: {{ uploaded }}</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<h2>Upload skill</h2>
+<form method="post" action="/skills/upload" enctype="multipart/form-data">
+  <label>Markdown file <input type="file" name="file" accept=".md" required></label>
+  <button type="submit">Upload</button>
+</form>
+<h2>Skills</h2>
+<table>
+  <thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Triggers</th></tr></thead>
+  <tbody>
+  {% for skill in skills %}
+    <tr><td>{{ skill.name }}</td><td>{{ skill.version }}</td><td>{{ skill.description }}</td><td>{{ skill.triggers | join(', ') }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p>Skills are references. Execution requires a registered worker and ScopeSentry.</p>
+{% endblock %}
+""",
 }
 
 env = Environment(loader=DictLoader(TEMPLATES), autoescape=True)
 security = HTTPBasic()
 
 
-def render(template_name: str, **context) -> HTMLResponse:
-    return HTMLResponse(env.get_template(template_name).render(**context))
+def render(template_name: str, status_code: int = 200, **context) -> HTMLResponse:
+    return HTMLResponse(
+        env.get_template(template_name).render(**context),
+        status_code=status_code,
+    )
 
 
 def fetch_all(query: str, params: tuple = ()) -> list[dict]:
@@ -171,6 +206,16 @@ def fetch_all(query: str, params: tuple = ()) -> list[dict]:
 
 def skills_directory() -> Path:
     return Path(os.environ.get("HUGIN_SKILLS_DIR", "skills"))
+
+
+def render_skills(status_code: int = 200, **context) -> HTMLResponse:
+    return render(
+        "skills.html",
+        title="Skills",
+        skills=SkillLibrary(skills_directory()).all(),
+        status_code=status_code,
+        **context,
+    )
 
 
 def authenticate(credentials: HTTPBasicCredentials = Depends(security)) -> str:
@@ -213,24 +258,65 @@ def coverage() -> HTMLResponse:
     return render("coverage.html", title="Coverage", rows=fetch_all(COVERAGE_QUERY))
 
 
+@app.get("/skills", response_class=HTMLResponse)
+def skills_page(uploaded: str | None = None) -> HTMLResponse:
+    return render_skills(uploaded=uploaded)
+
+
+@app.post("/skills/upload", response_class=HTMLResponse)
+async def upload_skill(file: UploadFile = File(...)):
+    filename = Path(file.filename or "").name
+    if not filename.endswith(".md"):
+        return render_skills(error="Only .md files are allowed.", status_code=400)
+
+    content = await file.read()
+    if len(content) > MAX_SKILL_BYTES:
+        return render_skills(error="Skill file is too large.", status_code=400)
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return render_skills(error="Skill file must be UTF-8 text.", status_code=400)
+
+    try:
+        skill = parse_skill(text, filename)
+    except ValueError as exc:
+        return render_skills(error=str(exc), status_code=400)
+
+    directory = skills_directory()
+    library = SkillLibrary(directory)
+    if library.get(skill.name) is not None:
+        return render_skills(error=f"Skill '{skill.name}' already exists.", status_code=400)
+
+    target = directory / filename
+    if target.exists():
+        return render_skills(error=f"File '{filename}' already exists.", status_code=400)
+
+    directory.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    return RedirectResponse(url=f"/skills?uploaded={skill.name}", status_code=303)
+
+
 @app.get("/tasks", response_class=HTMLResponse)
 def task_form() -> HTMLResponse:
     return render(
         "task.html",
         title="Plan task",
         engagements=fetch_all(ENGAGEMENTS_QUERY),
+        skills=SkillLibrary(skills_directory()).all(),
     )
 
 
 @app.get("/tasks/plan", response_class=HTMLResponse)
 def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResponse:
     engagements = fetch_all(ENGAGEMENTS_QUERY)
+    library = SkillLibrary(skills_directory())
     scope_rows = fetch_all(ACTIVE_SCOPES_QUERY, (engagement_id,))
     if not scope_rows:
         return render(
             "task.html",
             title="Plan task",
             engagements=engagements,
+            skills=library.all(),
             error="No active approved scope for this engagement.",
         )
 
@@ -245,7 +331,7 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
         for row in scope_rows
     ]
     try:
-        task = Orchestrator(SkillLibrary(skills_directory())).plan_task(
+        task = Orchestrator(library).plan_task(
             intent=intent,
             engagement_id=engagement_id,
             active_scopes=scopes,
@@ -256,6 +342,7 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
             "task.html",
             title="Plan task",
             engagements=engagements,
+            skills=library.all(),
             error=str(exc),
         )
 
@@ -263,5 +350,6 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
         "task.html",
         title="Plan task",
         engagements=engagements,
+        skills=library.all(),
         task_json=task.model_dump_json(indent=2),
     )
