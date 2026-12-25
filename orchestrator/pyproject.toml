@@ -9,11 +9,14 @@ description = "Local-first orchestration and safety controls for Hugin"
 requires-python = ">=3.11"
 dependencies = [
     "cryptography>=42",
+    "fastapi>=0.115",
     "fido2>=1.1",
     "httpx>=0.27",
+    "jinja2>=3.1",
     "psycopg[binary]>=3.1",
     "pydantic>=2.7",
     "PyYAML>=6",
+    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]

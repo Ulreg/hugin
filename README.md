@@ -8,6 +8,7 @@ Local-first orchestration and safety controls for an educational, operator-in-th
 - Go ScopeSentry proxy with mTLS, DNS resolution, domain/IP/CIDR checks, and JSONL audit output.
 - Python orchestrator with local Ollama tier routing, internal CA, WebAuthn approvals, skill loading, and task planning.
 - Runtime skill library for instructor-maintained references.
+- Local FastAPI operator GUI for engagements, findings, coverage, and task planning.
 
 ## Quick start
 
@@ -28,6 +29,24 @@ go test ./...
 ```
 
 Example configuration is in `examples/`. The proxy defaults to `127.0.0.1:8443`; do not expose it publicly. Task containers must have no direct egress route and must use the proxy as described in `docs/network-policy.md`.
+
+## Operator GUI (first version)
+
+The GUI is a local management interface for engagements, findings, coverage, and task planning. It does not execute network tools directly.
+
+```bash
+cd orchestrator
+. .venv/bin/activate
+cd ..
+
+export HUGIN_GUI_PASSWORD='choose-a-local-password'
+export DATABASE_URL='postgresql:///hugin'
+export HUGIN_SKILLS_DIR="$PWD/skills"
+
+PYTHONPATH=orchestrator uvicorn hugin.gui:app --host 127.0.0.1 --port 8000
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) with username `operator` (or `HUGIN_GUI_USERNAME`) and the chosen password. Keep the GUI on loopback; do not expose it publicly.
 
 ## Safety model
 
