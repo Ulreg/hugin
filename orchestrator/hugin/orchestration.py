@@ -3,6 +3,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
+from .reviews import SkillReviewStore
 from .skills import SkillLibrary
 
 
@@ -34,8 +35,9 @@ class Worker(Protocol):
 
 
 class Orchestrator:
-    def __init__(self, skills: SkillLibrary):
+    def __init__(self, skills: SkillLibrary, review_store: SkillReviewStore | None = None):
         self.skills = skills
+        self.review_store = review_store or SkillReviewStore(skills.directory / "review.json")
         self.workers: dict[str, Worker] = {}
 
     def register_worker(self, skill_name: str, worker: Worker) -> None:
@@ -64,6 +66,8 @@ class Orchestrator:
         ]
         if not scopes:
             raise ApprovalRequired("no active approved scope for this engagement")
+        if not self.review_store.is_approved(skill.name):
+            raise ApprovalRequired(f"skill '{skill.name}' requires approval")
         return Task(
             engagement_id=engagement_id,
             intent=intent,
@@ -75,6 +79,8 @@ class Orchestrator:
         )
 
     def dispatch(self, task: Task) -> dict:
+        if not self.review_store.is_approved(task.skill_name):
+            raise ApprovalRequired(f"skill '{task.skill_name}' requires approval")
         worker = self.workers.get(task.skill_name)
         if worker is None:
             raise KeyError(f"no worker registered for skill: {task.skill_name}")
