@@ -26,6 +26,7 @@ class ErrorTriage(BaseModel):
         "connection_refused",
         "parse_error",
         "other",
+        "not_an_error",
     ]
     confidence: float = Field(ge=0.0, le=1.0)
 
@@ -151,6 +152,15 @@ class TierRouter:
         )
 
     def classify_error(self, raw_output: str) -> ErrorTriage:
+        prefilter = self.prefilter_error(raw_output)
+        if (
+            prefilter is not None
+            and self.config.tier_3 is not None
+            and prefilter.confidence >= self.config.tier_3.min_confidence
+            and not prefilter.looks_like_error
+        ):
+            return ErrorTriage(error_type="not_an_error", confidence=prefilter.confidence)
+
         system = "Classify the error type using only the allowed enum values. Return JSON only."
         user = json.dumps({"raw_output": raw_output}, ensure_ascii=False)
         if self.config.tier_2:

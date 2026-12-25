@@ -87,3 +87,44 @@ def test_tier3_failure_returns_none():
     client = FakeClient({"tiny": RuntimeError("unreachable")})
     router = TierRouter(make_config(), client=client)
     assert router.prefilter_error("output") is None
+
+
+def test_tier3_not_an_error_skips_other_tiers():
+    client = FakeClient(
+        {"tiny": {"looks_like_error": False, "confidence": 0.9}}
+    )
+    router = TierRouter(make_config(), client=client)
+    result = router.classify_error("ordinary output")
+    assert result.error_type == "not_an_error"
+    assert result.confidence == 0.9
+    assert client.calls == ["tiny"]
+
+
+def test_tier3_error_continues_to_tier2():
+    client = FakeClient(
+        {
+            "tiny": {
+                "looks_like_error": True,
+                "confidence": 0.9,
+                "error_type": "timeout",
+            },
+            "triage": {"error_type": "timeout", "confidence": 0.9},
+        }
+    )
+    router = TierRouter(make_config(), client=client)
+    result = router.classify_error("Connection timed out")
+    assert result.error_type == "timeout"
+    assert client.calls == ["tiny", "triage"]
+
+
+def test_tier3_low_confidence_continues_to_tier2():
+    client = FakeClient(
+        {
+            "tiny": {"looks_like_error": False, "confidence": 0.4},
+            "triage": {"error_type": "timeout", "confidence": 0.9},
+        }
+    )
+    router = TierRouter(make_config(), client=client)
+    result = router.classify_error("Connection timed out")
+    assert result.error_type == "timeout"
+    assert client.calls == ["tiny", "triage"]
