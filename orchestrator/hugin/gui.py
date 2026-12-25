@@ -299,11 +299,12 @@ async def upload_skill(file: UploadFile = File(...)):
     if library.get(skill.name) is not None:
         return render_skills(error=f"Skill '{skill.name}' already exists.", status_code=400)
 
-    target = directory / filename
+    target_dir = directory / skill.name
+    target = target_dir / "SKILL.md"
     if target.exists():
-        return render_skills(error=f"File '{filename}' already exists.", status_code=400)
+        return render_skills(error=f"Skill file for '{skill.name}' already exists.", status_code=400)
 
-    directory.mkdir(parents=True, exist_ok=True)
+    target_dir.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
     return RedirectResponse(url=f"/skills?uploaded={skill.name}", status_code=303)
 

@@ -64,9 +64,7 @@ class SkillLibrary:
             self._skills = skills
             self.errors = errors
             return
-        for path in sorted(self.directory.rglob("*.md")):
-            if path.name == "README.md":
-                continue
+        for path in sorted(self.directory.rglob("SKILL.md")):
             try:
                 skill = self._load_skill(path)
             except (OSError, ValueError, yaml.YAMLError) as exc:

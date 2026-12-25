@@ -39,8 +39,8 @@ outputs:
 
 ## Loading and validation
 
-- Skills are loaded from `*.md` files recursively.
-- `README.md` files are ignored.
+- Skills are loaded only from files named `SKILL.md`, recursively.
+- Other Markdown files such as `README.md`, `reference.md`, `system-prompts/*.md`, and `references/*.md` are ignored.
 - Invalid frontmatter, unknown fields and duplicate names raise clear errors.
 - Invalid files are skipped and listed as errors in the GUI; valid skills remain available.
 

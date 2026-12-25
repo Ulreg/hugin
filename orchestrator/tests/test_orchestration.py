@@ -5,7 +5,9 @@ from hugin.skills import SkillLibrary
 
 
 def make_library(tmp_path):
-    (tmp_path / "review.md").write_text(
+    skill_dir = tmp_path / "review"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
         """---
 name: review
 description: Review output

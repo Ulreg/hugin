@@ -9,7 +9,9 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv("HUGIN_GUI_PASSWORD", "test-password")
     monkeypatch.setenv("HUGIN_GUI_USERNAME", "operator")
     monkeypatch.setenv("HUGIN_SKILLS_DIR", str(tmp_path))
-    (tmp_path / "log-review.md").write_text(
+    skill_dir = tmp_path / "log-review"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
         """---
 name: log-review
 description: Review structured tool output
@@ -147,11 +149,13 @@ def test_skills_page(client):
 
 
 def test_skills_page_shows_invalid_skill_errors(client, tmp_path):
-    (tmp_path / "bad.md").write_text("not frontmatter", encoding="utf-8")
+    bad_dir = tmp_path / "bad"
+    bad_dir.mkdir()
+    (bad_dir / "SKILL.md").write_text("not frontmatter", encoding="utf-8")
     response = client.get("/skills", auth=("operator", "test-password"))
     assert response.status_code == 200
     assert "skill errors" in response.text
-    assert "bad.md" in response.text
+    assert "bad/SKILL.md" in response.text
 
 
 def test_upload_skill(client, tmp_path):
@@ -171,7 +175,7 @@ New skill reference.
     )
     assert response.status_code == 200
     assert "new-skill" in response.text
-    assert (tmp_path / "new-skill.md").exists()
+    assert (tmp_path / "new-skill" / "SKILL.md").exists()
 
 
 def test_upload_invalid_skill(client, tmp_path):
@@ -182,4 +186,4 @@ def test_upload_invalid_skill(client, tmp_path):
     )
     assert response.status_code == 400
     assert "frontmatter" in response.text
-    assert not (tmp_path / "bad.md").exists()
+    assert not (tmp_path / "bad" / "SKILL.md").exists()
