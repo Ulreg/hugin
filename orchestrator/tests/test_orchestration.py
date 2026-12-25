@@ -9,6 +9,7 @@ def make_library(tmp_path):
         """---
 name: review
 description: Review output
+version: "1.2.0"
 triggers: [review]
 ---
 Reference.
@@ -32,6 +33,9 @@ def test_orchestrator_plans_and_dispatches_only_with_active_scope(tmp_path):
     orchestrator = Orchestrator(make_library(tmp_path))
     task = orchestrator.plan_task("review", "engagement-1", [active_scope()])
     assert task.status == "ready"
+    assert task.skill_name == "review"
+    assert task.skill_version == "1.2.0"
+    assert task.skill_content == "Reference."
 
     class Worker:
         def execute(self, task):
