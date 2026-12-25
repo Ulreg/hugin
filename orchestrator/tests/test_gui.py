@@ -79,6 +79,8 @@ Review reference.
         return []
 
     monkeypatch.setattr(gui, "fetch_all", fake_fetch_all)
+    monkeypatch.setattr(gui, "ollama_models", lambda: ["gemma4:latest", "tinyllama:latest"])
+    monkeypatch.setattr(gui, "run_llm_test", lambda model, prompt: f"OK from {model}")
     with TestClient(gui.app) as test_client:
         yield test_client
 
@@ -183,3 +185,29 @@ def test_upload_invalid_skill(client, tmp_path):
     assert response.status_code == 400
     assert "frontmatter" in response.text
     assert not (tmp_path / "bad.md").exists()
+
+
+def test_llm_page(client):
+    response = client.get("/llm", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "gemma4:latest" in response.text
+
+
+def test_llm_test(client):
+    response = client.post(
+        "/llm/test",
+        data={"model": "gemma4:latest", "prompt": "Hello"},
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 200
+    assert "OK from gemma4:latest" in response.text
+
+
+def test_llm_test_rejects_unknown_model(client):
+    response = client.post(
+        "/llm/test",
+        data={"model": "unknown-model", "prompt": "Hello"},
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 200
+    assert "not installed" in response.text

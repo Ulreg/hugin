@@ -2,13 +2,16 @@ import os
 import secrets
 from pathlib import Path
 
+import httpx
 import psycopg
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from jinja2 import DictLoader, Environment
 from psycopg.rows import dict_row
 
+from .config import TierConfig
+from .llm import OllamaClient
 from .orchestration import ApprovalRequired, Orchestrator, ScopeEntry
 from .skills import SkillLibrary, parse_skill
 
@@ -69,7 +72,7 @@ TEMPLATES = {
     .success { color: #006400; }
     pre { background: #f4f4f4; padding: 1rem; overflow: auto; }
     label { display: block; margin: .7rem 0; }
-    input, select { display: block; margin-top: .25rem; min-width: 280px; }
+    input, select, textarea { display: block; margin-top: .25rem; min-width: 280px; }
   </style>
 </head>
 <body>
@@ -80,6 +83,7 @@ TEMPLATES = {
     <a href="/coverage">Coverage</a>
     <a href="/tasks">Plan task</a>
     <a href="/skills">Skills</a>
+    <a href="/llm">Test LLM</a>
   </nav>
   <main>
     <h1>{{ title }}</h1>
@@ -194,6 +198,24 @@ TEMPLATES = {
 <p>Skills are references. Execution requires a registered worker and ScopeSentry.</p>
 {% endblock %}
 """,
+    "llm.html": """{% extends "base.html" %}
+{% block content %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/llm/test">
+  <label>Model
+    <select name="model" required>
+    {% for model in models %}
+      <option value="{{ model }}" {% if model == selected_model %}selected{% endif %}>{{ model }}</option>
+    {% endfor %}
+    </select>
+  </label>
+  <label>Prompt <textarea name="prompt" rows="6" required>{{ prompt }}</textarea></label>
+  <button type="submit">Run test</button>
+</form>
+{% if response %}<h2>Response</h2><pre>{{ response }}</pre>{% endif %}
+<p>Calls local Ollama only.</p>
+{% endblock %}
+""",
 }
 
 env = Environment(loader=DictLoader(TEMPLATES), autoescape=True)
@@ -216,6 +238,34 @@ def fetch_all(query: str, params: tuple = ()) -> list[dict]:
 
 def skills_directory() -> Path:
     return Path(os.environ.get("HUGIN_SKILLS_DIR", "skills"))
+
+
+def ollama_base_url() -> str:
+    return os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
+
+
+def ollama_models() -> list[str]:
+    try:
+        response = httpx.get(f"{ollama_base_url()}/api/tags", timeout=5)
+        response.raise_for_status()
+        return [model["name"] for model in response.json().get("models", [])]
+    except (httpx.HTTPError, ValueError, KeyError):
+        return []
+
+
+def run_llm_test(model: str, prompt: str) -> str:
+    config = TierConfig(
+        base_url=f"{ollama_base_url()}/v1",
+        model=model,
+        role="GUI_Test",
+        timeout_ms=120000,
+        temperature=0.2,
+    )
+    client = OllamaClient()
+    try:
+        return client.chat_completion(config, [{"role": "user", "content": prompt}])
+    finally:
+        client.close()
 
 
 def render_skills(status_code: int = 200, **context) -> HTMLResponse:
@@ -306,6 +356,53 @@ async def upload_skill(file: UploadFile = File(...)):
     directory.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
     return RedirectResponse(url=f"/skills?uploaded={skill.name}", status_code=303)
+
+
+@app.get("/llm", response_class=HTMLResponse)
+def llm_page() -> HTMLResponse:
+    models = ollama_models()
+    error = None if models else "No Ollama models found. Is Ollama running?"
+    return render(
+        "llm.html",
+        title="Test LLM",
+        models=models,
+        prompt="Reply with OK",
+        selected_model=models[0] if models else "",
+        error=error,
+    )
+
+
+@app.post("/llm/test", response_class=HTMLResponse)
+def llm_test(model: str = Form(...), prompt: str = Form(...)) -> HTMLResponse:
+    models = ollama_models()
+    if model not in models:
+        return render(
+            "llm.html",
+            title="Test LLM",
+            models=models,
+            prompt=prompt,
+            selected_model=model,
+            error="Selected model is not installed.",
+        )
+    try:
+        response_text = run_llm_test(model, prompt)
+    except Exception as exc:
+        return render(
+            "llm.html",
+            title="Test LLM",
+            models=models,
+            prompt=prompt,
+            selected_model=model,
+            error=str(exc),
+        )
+    return render(
+        "llm.html",
+        title="Test LLM",
+        models=models,
+        prompt=prompt,
+        selected_model=model,
+        response=response_text,
+    )
 
 
 @app.get("/tasks", response_class=HTMLResponse)
