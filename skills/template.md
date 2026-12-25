@@ -1,7 +1,10 @@
 ---
 name: template-skill
 description: Template for an instructor-maintained analysis reference
+version: "1.0.0"
 triggers: [template]
+inputs: []
+outputs: []
 ---
 ## Purpose
 Describe the analysis task this skill supports.
