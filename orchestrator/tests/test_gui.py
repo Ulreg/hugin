@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hugin import gui
+from hugin.orchestration import Task
 from hugin.reviews import SkillReviewStore
 
 
@@ -26,6 +27,16 @@ Review reference.
     )
 
     def fake_fetch_all(query, params=()):
+        if query == gui.CUSTOMERS_QUERY:
+            return [
+                {
+                    "id": "customer-1",
+                    "name": "Acme",
+                    "description": "Test customer",
+                    "scope_summary": "example.com",
+                    "created_at": "2026-01-01",
+                }
+            ]
         if query == gui.DASHBOARD_QUERY:
             return [
                 {
@@ -55,6 +66,17 @@ Review reference.
                     "description": "Test finding",
                     "sid": "scope-1",
                     "created_at": "2026-01-01",
+                }
+            ]
+        if query == gui.REPORT_QUERY:
+            return [
+                {
+                    "id": "finding-1",
+                    "severity": "medium",
+                    "description": "Test finding",
+                    "sid": "scope-1",
+                    "verification_ref": "ref-1",
+                    "asset_value": "127.0.0.1",
                 }
             ]
         if query == gui.COVERAGE_QUERY:
@@ -200,6 +222,62 @@ def test_review_skill(client, tmp_path):
     )
     assert response.status_code == 200
     assert SkillReviewStore(tmp_path / "review.json").status("log-review") == "rejected"
+
+
+def test_customers_page(client):
+    response = client.get("/customers", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "Acme" in response.text
+
+
+def test_create_customer(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(gui, "execute", lambda query, params=(): calls.append((query, params)))
+    response = client.post(
+        "/customers",
+        data={"name": "Acme", "description": "Customer", "scope_summary": "example.com"},
+        auth=("operator", "test-password"),
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert calls
+    assert calls[0][1] == ("Acme", "Customer", "example.com")
+
+
+def test_reports_page(client):
+    response = client.get("/reports", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "Pentest Report" in response.text
+    assert "Test finding" in response.text
+
+
+def test_plan_tasks_with_agent(client, monkeypatch):
+    class FakePlanningAgent:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def plan(self, intent, engagement_id, active_scopes, max_workers):
+            return [
+                Task(
+                    engagement_id=engagement_id,
+                    intent=intent,
+                    skill_name="log-review",
+                    skill_version="1.0.0",
+                    skill_content="Review reference.",
+                    scope_sids=["scope-1"],
+                    status="ready",
+                )
+            ]
+
+    monkeypatch.setattr(gui, "PlanningAgent", FakePlanningAgent)
+    response = client.get(
+        "/tasks/plan-multi",
+        params={"engagement_id": "engagement-1", "intent": "log review", "max_workers": 3},
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 200
+    assert "Planned tasks" in response.text
+    assert "log-review" in response.text
 
 
 def test_llm_page(client):
