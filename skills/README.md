@@ -42,6 +42,6 @@ outputs:
 - Skills are loaded from `*.md` files recursively.
 - `README.md` files are ignored.
 - Invalid frontmatter, unknown fields and duplicate names raise clear errors.
-- Reload is atomic: if a new skill is invalid, the previous valid library remains loaded.
+- Invalid files are skipped and listed as errors in the GUI; valid skills remain available.
 
 Each skill should state its purpose, inputs, outputs and handoff boundaries. Skills must not request network access outside the active approved scope. New targets require the normal operator approval workflow.

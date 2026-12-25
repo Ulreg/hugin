@@ -146,6 +146,14 @@ def test_skills_page(client):
     assert "Upload skill" in response.text
 
 
+def test_skills_page_shows_invalid_skill_errors(client, tmp_path):
+    (tmp_path / "bad.md").write_text("not frontmatter", encoding="utf-8")
+    response = client.get("/skills", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "skill errors" in response.text
+    assert "bad.md" in response.text
+
+
 def test_upload_skill(client, tmp_path):
     content = """---
 name: new-skill

@@ -54,23 +54,32 @@ class SkillLibrary:
     def __init__(self, directory: str | Path):
         self.directory = Path(directory)
         self._skills: dict[str, Skill] = {}
+        self.errors: list[str] = []
         self.reload()
 
     def reload(self) -> None:
         skills: dict[str, Skill] = {}
+        errors: list[str] = []
         if not self.directory.exists():
             self._skills = skills
+            self.errors = errors
             return
         for path in sorted(self.directory.rglob("*.md")):
             if path.name == "README.md":
                 continue
-            skill = self._load_skill(path)
+            try:
+                skill = self._load_skill(path)
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                errors.append(str(exc))
+                continue
             if skill.name in skills:
-                raise ValueError(
+                errors.append(
                     f"duplicate skill name '{skill.name}' in {path} and {skills[skill.name].path}"
                 )
+                continue
             skills[skill.name] = skill
         self._skills = skills
+        self.errors = errors
 
     def _load_skill(self, path: Path) -> Skill:
         return parse_skill(path.read_text(encoding="utf-8"), path)
