@@ -172,6 +172,16 @@ TEMPLATES = {
   <label>Markdown file <input type="file" name="file" accept=".md" required></label>
   <button type="submit">Upload</button>
 </form>
+{% if errors %}
+<details class="error">
+  <summary>{{ errors | length }} skill errors</summary>
+  <ul>
+  {% for error in errors %}
+    <li>{{ error }}</li>
+  {% endfor %}
+  </ul>
+</details>
+{% endif %}
 <h2>Skills</h2>
 <table>
   <thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Triggers</th></tr></thead>
@@ -209,10 +219,12 @@ def skills_directory() -> Path:
 
 
 def render_skills(status_code: int = 200, **context) -> HTMLResponse:
+    library = SkillLibrary(skills_directory())
     return render(
         "skills.html",
         title="Skills",
-        skills=SkillLibrary(skills_directory()).all(),
+        skills=library.all(),
+        errors=library.errors,
         status_code=status_code,
         **context,
     )

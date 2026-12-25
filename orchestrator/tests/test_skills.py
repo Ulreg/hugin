@@ -1,5 +1,3 @@
-import pytest
-
 from hugin.skills import SkillLibrary
 
 
@@ -39,16 +37,17 @@ def test_skill_metadata_defaults(tmp_path):
     assert skill.outputs == []
 
 
-def test_skill_library_rejects_missing_description(tmp_path):
+def test_skill_library_collects_missing_description_errors(tmp_path):
     (tmp_path / "bad.md").write_text(
         "---\nname: bad-skill\n---\nContent\n",
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="invalid skill"):
-        SkillLibrary(tmp_path)
+    library = SkillLibrary(tmp_path)
+    assert library.all() == []
+    assert any("invalid skill" in error for error in library.errors)
 
 
-def test_skill_library_rejects_unknown_fields(tmp_path):
+def test_skill_library_collects_unknown_field_errors(tmp_path):
     (tmp_path / "bad.md").write_text(
         """---
 name: bad-skill
@@ -59,21 +58,31 @@ Content
 """,
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="invalid skill"):
-        SkillLibrary(tmp_path)
+    library = SkillLibrary(tmp_path)
+    assert library.all() == []
+    assert any("invalid skill" in error for error in library.errors)
 
 
-def test_skill_library_rejects_duplicate_names(tmp_path):
+def test_skill_library_collects_duplicate_name_errors(tmp_path):
     write_skill(tmp_path / "one.md", name="same-skill")
     write_skill(tmp_path / "two.md", name="same-skill")
-    with pytest.raises(ValueError, match="duplicate skill name"):
-        SkillLibrary(tmp_path)
+    library = SkillLibrary(tmp_path)
+    assert len(library.all()) == 1
+    assert any("duplicate skill name" in error for error in library.errors)
 
 
-def test_skill_library_reload_keeps_previous_on_error(tmp_path):
+def test_skill_library_reload_keeps_valid_skills_and_records_errors(tmp_path):
     write_skill(tmp_path / "good.md")
     library = SkillLibrary(tmp_path)
     (tmp_path / "bad.md").write_text("not frontmatter", encoding="utf-8")
-    with pytest.raises(ValueError):
-        library.reload()
+    library.reload()
     assert library.get("log-review") is not None
+    assert library.errors
+
+
+def test_skill_library_skips_invalid_files(tmp_path):
+    write_skill(tmp_path / "good.md")
+    (tmp_path / "bad.md").write_text("not frontmatter", encoding="utf-8")
+    library = SkillLibrary(tmp_path)
+    assert library.get("log-review") is not None
+    assert library.errors
