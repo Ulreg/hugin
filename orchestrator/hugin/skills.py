@@ -3,10 +3,19 @@ from pathlib import Path
 from typing import Iterable
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 _FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n?(.*)\Z", re.DOTALL)
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_IGNORED_FILES = {"README.md", "reference.md"}
+_IGNORED_DIRS = {"references", "system-prompts"}
 
 
 class SkillMetadata(BaseModel):
@@ -18,6 +27,8 @@ class SkillMetadata(BaseModel):
     triggers: list[str] = Field(default_factory=list)
     inputs: list[str] = Field(default_factory=list)
     outputs: list[str] = Field(default_factory=list)
+    trigger: str | list[str] | None = None
+    mcps: str | list[str] | None = None
 
     @field_validator("name")
     @classmethod
@@ -27,6 +38,17 @@ class SkillMetadata(BaseModel):
                 "name must be a lowercase slug using letters, digits, '-' or '_'"
             )
         return value
+
+    @model_validator(mode="after")
+    def merge_singular_trigger(self) -> "SkillMetadata":
+        if self.trigger:
+            items = (
+                [t.strip() for t in self.trigger.split(",") if t.strip()]
+                if isinstance(self.trigger, str)
+                else self.trigger
+            )
+            self.triggers = list(dict.fromkeys([*self.triggers, *items]))
+        return self
 
 
 class Skill(SkillMetadata):
@@ -65,7 +87,10 @@ class SkillLibrary:
             self.errors = errors
             return
         for path in sorted(self.directory.rglob("*.md")):
-            if path.name == "README.md":
+            rel_parts = path.relative_to(self.directory).parts
+            if path.name in _IGNORED_FILES or any(
+                part in _IGNORED_DIRS for part in rel_parts
+            ):
                 continue
             try:
                 skill = self._load_skill(path)
