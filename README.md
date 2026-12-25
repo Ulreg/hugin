@@ -32,7 +32,7 @@ Example configuration is in `examples/`. The proxy defaults to `127.0.0.1:8443`;
 
 ## Operator GUI (first version)
 
-The GUI is a local management interface for engagements, findings, coverage, task planning, and skill management. It does not execute network tools directly. The Skills page can upload and validate Markdown skills, which then become available in Plan task. The LLM test page calls local Ollama models directly.
+The GUI is a local management interface for engagements, findings, coverage, task planning, and skill management. It does not execute network tools directly. The Skills page can upload and validate Markdown skills, which then become available in Plan task after approval. All skills require approval before use; review state is stored in `HUGIN_SKILLS_DIR/review.json`. The LLM test page calls local Ollama models directly.
 
 ```bash
 cd orchestrator

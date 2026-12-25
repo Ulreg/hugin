@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hugin import gui
+from hugin.reviews import SkillReviewStore
 
 
 @pytest.fixture
@@ -19,6 +20,9 @@ triggers: [log, review]
 Review reference.
 """,
         encoding="utf-8",
+    )
+    SkillReviewStore(tmp_path / "review.json").set_status(
+        "log-review", "approved", approved_by="test"
     )
 
     def fake_fetch_all(query, params=()):
@@ -185,6 +189,17 @@ def test_upload_invalid_skill(client, tmp_path):
     assert response.status_code == 400
     assert "frontmatter" in response.text
     assert not (tmp_path / "bad.md").exists()
+
+
+def test_review_skill(client, tmp_path):
+    response = client.post(
+        "/skills/log-review/review",
+        data={"status": "rejected"},
+        auth=("operator", "test-password"),
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert SkillReviewStore(tmp_path / "review.json").status("log-review") == "rejected"
 
 
 def test_llm_page(client):

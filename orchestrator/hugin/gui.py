@@ -13,6 +13,7 @@ from psycopg.rows import dict_row
 from .config import TierConfig
 from .llm import OllamaClient
 from .orchestration import ApprovalRequired, Orchestrator, ScopeEntry
+from .reviews import SkillReviewStore
 from .skills import SkillLibrary, parse_skill
 
 DASHBOARD_QUERY = """
@@ -170,6 +171,7 @@ TEMPLATES = {
     "skills.html": """{% extends "base.html" %}
 {% block content %}
 {% if uploaded %}<p class="success">Uploaded skill: {{ uploaded }}</p>{% endif %}
+{% if reviewed %}<p class="success">Review updated: {{ reviewed }}</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <h2>Upload skill</h2>
 <form method="post" action="/skills/upload" enctype="multipart/form-data">
@@ -188,10 +190,26 @@ TEMPLATES = {
 {% endif %}
 <h2>Skills</h2>
 <table>
-  <thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Triggers</th></tr></thead>
+  <thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Triggers</th><th>Review</th><th>Actions</th></tr></thead>
   <tbody>
   {% for skill in skills %}
-    <tr><td>{{ skill.name }}</td><td>{{ skill.version }}</td><td>{{ skill.description }}</td><td>{{ skill.triggers | join(', ') }}</td></tr>
+    <tr>
+      <td>{{ skill.name }}</td>
+      <td>{{ skill.version }}</td>
+      <td>{{ skill.description }}</td>
+      <td>{{ skill.triggers | join(', ') }}</td>
+      <td>{{ reviews.get(skill.name, 'review') }}</td>
+      <td>
+        <form method="post" action="/skills/{{ skill.name }}/review">
+          <select name="status">
+            <option value="review">Review</option>
+            <option value="approved">Approve</option>
+            <option value="rejected">Reject</option>
+          </select>
+          <button type="submit">Save</button>
+        </form>
+      </td>
+    </tr>
   {% endfor %}
   </tbody>
 </table>
@@ -240,6 +258,15 @@ def skills_directory() -> Path:
     return Path(os.environ.get("HUGIN_SKILLS_DIR", "skills"))
 
 
+def review_store() -> SkillReviewStore:
+    return SkillReviewStore(skills_directory() / "review.json")
+
+
+def approved_skills(library: SkillLibrary) -> list:
+    store = review_store()
+    return [skill for skill in library.all() if store.is_approved(skill.name)]
+
+
 def ollama_base_url() -> str:
     return os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
 
@@ -270,10 +297,12 @@ def run_llm_test(model: str, prompt: str) -> str:
 
 def render_skills(status_code: int = 200, **context) -> HTMLResponse:
     library = SkillLibrary(skills_directory())
+    store = review_store()
     return render(
         "skills.html",
         title="Skills",
         skills=library.all(),
+        reviews={skill.name: store.status(skill.name) for skill in library.all()},
         errors=library.errors,
         status_code=status_code,
         **context,
@@ -321,8 +350,8 @@ def coverage() -> HTMLResponse:
 
 
 @app.get("/skills", response_class=HTMLResponse)
-def skills_page(uploaded: str | None = None) -> HTMLResponse:
-    return render_skills(uploaded=uploaded)
+def skills_page(uploaded: str | None = None, reviewed: str | None = None) -> HTMLResponse:
+    return render_skills(uploaded=uploaded, reviewed=reviewed)
 
 
 @app.post("/skills/upload", response_class=HTMLResponse)
@@ -405,13 +434,28 @@ def llm_test(model: str = Form(...), prompt: str = Form(...)) -> HTMLResponse:
     )
 
 
+@app.post("/skills/{skill_name}/review", response_class=HTMLResponse)
+def review_skill(
+    skill_name: str,
+    status: str = Form(...),
+    user: str = Depends(authenticate),
+) -> HTMLResponse:
+    if SkillLibrary(skills_directory()).get(skill_name) is None:
+        return render_skills(error=f"Unknown skill '{skill_name}'.", status_code=404)
+    try:
+        review_store().set_status(skill_name, status, approved_by=user)
+    except ValueError as exc:
+        return render_skills(error=str(exc), status_code=400)
+    return RedirectResponse(url=f"/skills?reviewed={skill_name}", status_code=303)
+
+
 @app.get("/tasks", response_class=HTMLResponse)
 def task_form() -> HTMLResponse:
     return render(
         "task.html",
         title="Plan task",
         engagements=fetch_all(ENGAGEMENTS_QUERY),
-        skills=SkillLibrary(skills_directory()).all(),
+        skills=approved_skills(SkillLibrary(skills_directory())),
     )
 
 
@@ -425,7 +469,7 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
             "task.html",
             title="Plan task",
             engagements=engagements,
-            skills=library.all(),
+            skills=approved_skills(library),
             error="No active approved scope for this engagement.",
         )
 
@@ -451,7 +495,7 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
             "task.html",
             title="Plan task",
             engagements=engagements,
-            skills=library.all(),
+            skills=approved_skills(library),
             error=str(exc),
         )
 
@@ -459,6 +503,6 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
         "task.html",
         title="Plan task",
         engagements=engagements,
-        skills=library.all(),
+        skills=approved_skills(library),
         task_json=task.model_dump_json(indent=2),
     )
