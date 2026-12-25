@@ -1,0 +1,2 @@
+# hugin
+artex-like framework
