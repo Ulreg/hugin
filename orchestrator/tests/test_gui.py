@@ -1,0 +1,139 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from hugin import gui
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    monkeypatch.setenv("HUGIN_GUI_PASSWORD", "test-password")
+    monkeypatch.setenv("HUGIN_GUI_USERNAME", "operator")
+    monkeypatch.setenv("HUGIN_SKILLS_DIR", str(tmp_path))
+    (tmp_path / "log-review.md").write_text(
+        """---
+name: log-review
+description: Review structured tool output
+version: "1.0.0"
+triggers: [log, review]
+---
+Review reference.
+""",
+        encoding="utf-8",
+    )
+
+    def fake_fetch_all(query, params=()):
+        if query == gui.DASHBOARD_QUERY:
+            return [
+                {
+                    "engagements": 1,
+                    "active_scopes": 1,
+                    "open_findings": 1,
+                    "confirmed_findings": 0,
+                }
+            ]
+        if query == gui.ENGAGEMENTS_QUERY:
+            return [
+                {
+                    "id": "engagement-1",
+                    "name": "Test engagement",
+                    "status": "active",
+                    "created_at": "2026-01-01",
+                    "scope_count": 1,
+                }
+            ]
+        if query == gui.FINDINGS_QUERY:
+            return [
+                {
+                    "id": "finding-1",
+                    "engagement_id": "engagement-1",
+                    "severity": "medium",
+                    "status": "open",
+                    "description": "Test finding",
+                    "sid": "scope-1",
+                    "created_at": "2026-01-01",
+                }
+            ]
+        if query == gui.COVERAGE_QUERY:
+            return [
+                {
+                    "engagement_id": "engagement-1",
+                    "category": "ip",
+                    "total_items": 2,
+                    "tested_items": 1,
+                    "untested_items": 1,
+                    "blocked_items": 0,
+                    "coverage_pct": 50.0,
+                }
+            ]
+        if query == gui.ACTIVE_SCOPES_QUERY:
+            if params and params[0] == "engagement-1":
+                return [
+                    {
+                        "sid": "scope-1",
+                        "pattern": "example.com",
+                        "scope_type": "domain",
+                        "status": "active",
+                    }
+                ]
+            return []
+        return []
+
+    monkeypatch.setattr(gui, "fetch_all", fake_fetch_all)
+    with TestClient(gui.app) as test_client:
+        yield test_client
+
+
+def test_dashboard(client):
+    response = client.get("/", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "Active scopes" in response.text
+
+
+def test_engagements(client):
+    response = client.get("/engagements", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "Test engagement" in response.text
+
+
+def test_findings(client):
+    response = client.get("/findings", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "Test finding" in response.text
+
+
+def test_coverage(client):
+    response = client.get("/coverage", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "50.0%" in response.text
+
+
+def test_task_plan(client):
+    response = client.get(
+        "/tasks/plan",
+        params={
+            "engagement_id": "engagement-1",
+            "intent": "log review",
+            "skill_name": "log-review",
+        },
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 200
+    assert "Planned task" in response.text
+    assert "skill_name" in response.text
+    assert "log-review" in response.text
+    assert "Review reference." in response.text
+
+
+def test_task_plan_requires_active_scope(client):
+    response = client.get(
+        "/tasks/plan",
+        params={"engagement_id": "unknown", "intent": "log review"},
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 200
+    assert "No active approved scope" in response.text
+
+
+def test_authentication_required(client):
+    response = client.get("/")
+    assert response.status_code == 401
