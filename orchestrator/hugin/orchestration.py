@@ -23,6 +23,8 @@ class Task(BaseModel):
     engagement_id: str
     intent: str
     skill_name: str
+    skill_version: str
+    skill_content: str
     scope_sids: list[str]
     status: Literal["planned", "ready", "waiting_approval", "running", "completed", "failed"] = "planned"
 
@@ -51,9 +53,9 @@ class Orchestrator:
             matches = self.skills.find(intent)
             if len(matches) != 1:
                 raise ValueError(f"intent must match exactly one skill, matched {len(matches)}")
-            skill_name = matches[0].name
+            skill = matches[0]
         else:
-            self.skills.require(skill_name)
+            skill = self.skills.require(skill_name)
 
         scopes = [
             scope
@@ -65,7 +67,9 @@ class Orchestrator:
         return Task(
             engagement_id=engagement_id,
             intent=intent,
-            skill_name=skill_name,
+            skill_name=skill.name,
+            skill_version=skill.version,
+            skill_content=skill.content,
             scope_sids=[scope.sid for scope in scopes],
             status="ready",
         )
