@@ -2,6 +2,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from hugin import gui
+from hugin.orchestration import Task
+from hugin.reviews import SkillReviewStore
 
 
 @pytest.fixture
@@ -22,8 +24,21 @@ Review reference.
 """,
         encoding="utf-8",
     )
+    SkillReviewStore(tmp_path / "review.json").set_status(
+        "log-review", "approved", approved_by="test"
+    )
 
     def fake_fetch_all(query, params=()):
+        if query == gui.CUSTOMERS_QUERY:
+            return [
+                {
+                    "id": "customer-1",
+                    "name": "Acme",
+                    "description": "Test customer",
+                    "scope_summary": "example.com",
+                    "created_at": "2026-01-01",
+                }
+            ]
         if query == gui.DASHBOARD_QUERY:
             return [
                 {
@@ -55,6 +70,17 @@ Review reference.
                     "created_at": "2026-01-01",
                 }
             ]
+        if query == gui.REPORT_QUERY:
+            return [
+                {
+                    "id": "finding-1",
+                    "severity": "medium",
+                    "description": "Test finding",
+                    "sid": "scope-1",
+                    "verification_ref": "ref-1",
+                    "asset_value": "127.0.0.1",
+                }
+            ]
         if query == gui.COVERAGE_QUERY:
             return [
                 {
@@ -81,6 +107,8 @@ Review reference.
         return []
 
     monkeypatch.setattr(gui, "fetch_all", fake_fetch_all)
+    monkeypatch.setattr(gui, "ollama_models", lambda: ["gemma4:latest", "tinyllama:latest"])
+    monkeypatch.setattr(gui, "run_llm_test", lambda model, prompt: f"OK from {model}")
     with TestClient(gui.app) as test_client:
         yield test_client
 
@@ -187,3 +215,96 @@ def test_upload_invalid_skill(client, tmp_path):
     assert response.status_code == 400
     assert "frontmatter" in response.text
     assert not (tmp_path / "bad" / "SKILL.md").exists()
+
+
+def test_review_skill(client, tmp_path):
+    response = client.post(
+        "/skills/log-review/review",
+        data={"status": "rejected"},
+        auth=("operator", "test-password"),
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert SkillReviewStore(tmp_path / "review.json").status("log-review") == "rejected"
+
+
+def test_customers_page(client):
+    response = client.get("/customers", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "Acme" in response.text
+
+
+def test_create_customer(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(gui, "execute", lambda query, params=(): calls.append((query, params)))
+    response = client.post(
+        "/customers",
+        data={"name": "Acme", "description": "Customer", "scope_summary": "example.com"},
+        auth=("operator", "test-password"),
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert calls
+    assert calls[0][1] == ("Acme", "Customer", "example.com")
+
+
+def test_reports_page(client):
+    response = client.get("/reports", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "Pentest Report" in response.text
+    assert "Test finding" in response.text
+
+
+def test_plan_tasks_with_agent(client, monkeypatch):
+    class FakePlanningAgent:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def plan(self, intent, engagement_id, active_scopes, max_workers):
+            return [
+                Task(
+                    engagement_id=engagement_id,
+                    intent=intent,
+                    skill_name="log-review",
+                    skill_version="1.0.0",
+                    skill_content="Review reference.",
+                    scope_sids=["scope-1"],
+                    status="ready",
+                )
+            ]
+
+    monkeypatch.setattr(gui, "PlanningAgent", FakePlanningAgent)
+    response = client.get(
+        "/tasks/plan-multi",
+        params={"engagement_id": "engagement-1", "intent": "log review", "max_workers": 3},
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 200
+    assert "Planned tasks" in response.text
+    assert "log-review" in response.text
+
+
+def test_llm_page(client):
+    response = client.get("/llm", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "gemma4:latest" in response.text
+
+
+def test_llm_test(client):
+    response = client.post(
+        "/llm/test",
+        data={"model": "gemma4:latest", "prompt": "Hello"},
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 200
+    assert "OK from gemma4:latest" in response.text
+
+
+def test_llm_test_rejects_unknown_model(client):
+    response = client.post(
+        "/llm/test",
+        data={"model": "unknown-model", "prompt": "Hello"},
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 200
+    assert "not installed" in response.text

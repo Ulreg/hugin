@@ -1,10 +1,11 @@
 import pytest
 
 from hugin.orchestration import ApprovalRequired, Orchestrator, ScopeEntry
+from hugin.reviews import SkillReviewStore
 from hugin.skills import SkillLibrary
 
 
-def make_library(tmp_path):
+def make_library(tmp_path, approved=True):
     skill_dir = tmp_path / "review"
     skill_dir.mkdir()
     (skill_dir / "SKILL.md").write_text(
@@ -18,7 +19,12 @@ Reference.
 """,
         encoding="utf-8",
     )
-    return SkillLibrary(tmp_path)
+    library = SkillLibrary(tmp_path)
+    if approved:
+        SkillReviewStore(tmp_path / "review.json").set_status(
+            "review", "approved", approved_by="test"
+        )
+    return library
 
 
 def active_scope():
@@ -52,3 +58,17 @@ def test_orchestrator_requires_approval_without_active_scope(tmp_path):
     orchestrator = Orchestrator(make_library(tmp_path))
     with pytest.raises(ApprovalRequired):
         orchestrator.plan_task("review", "engagement-1", [])
+
+
+def test_orchestrator_requires_skill_approval(tmp_path):
+    orchestrator = Orchestrator(make_library(tmp_path, approved=False))
+    with pytest.raises(ApprovalRequired, match="requires approval"):
+        orchestrator.plan_task("review", "engagement-1", [active_scope()])
+
+
+def test_orchestrator_dispatch_rechecks_approval(tmp_path):
+    orchestrator = Orchestrator(make_library(tmp_path))
+    task = orchestrator.plan_task("review", "engagement-1", [active_scope()])
+    SkillReviewStore(tmp_path / "review.json").set_status("review", "rejected")
+    with pytest.raises(ApprovalRequired, match="requires approval"):
+        orchestrator.dispatch(task)

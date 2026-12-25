@@ -3,7 +3,14 @@ from pathlib import Path
 from typing import Iterable
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 _FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n?(.*)\Z", re.DOTALL)
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -18,6 +25,8 @@ class SkillMetadata(BaseModel):
     triggers: list[str] = Field(default_factory=list)
     inputs: list[str] = Field(default_factory=list)
     outputs: list[str] = Field(default_factory=list)
+    trigger: str | list[str] | None = None
+    mcps: str | list[str] | None = None
 
     @field_validator("name")
     @classmethod
@@ -27,6 +36,17 @@ class SkillMetadata(BaseModel):
                 "name must be a lowercase slug using letters, digits, '-' or '_'"
             )
         return value
+
+    @model_validator(mode="after")
+    def merge_singular_trigger(self) -> "SkillMetadata":
+        if self.trigger:
+            items = (
+                [t.strip() for t in self.trigger.split(",") if t.strip()]
+                if isinstance(self.trigger, str)
+                else self.trigger
+            )
+            self.triggers = list(dict.fromkeys([*self.triggers, *items]))
+        return self
 
 
 class Skill(SkillMetadata):

@@ -1,15 +1,21 @@
+import json
 import os
 import secrets
 from pathlib import Path
 
+import httpx
 import psycopg
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from jinja2 import DictLoader, Environment
 from psycopg.rows import dict_row
 
+from .config import TierConfig
+from .llm import OllamaClient
 from .orchestration import ApprovalRequired, Orchestrator, ScopeEntry
+from .planning import PlanningAgent
+from .reviews import SkillReviewStore
 from .skills import SkillLibrary, parse_skill
 
 DASHBOARD_QUERY = """
@@ -42,11 +48,30 @@ FROM engagement_coverage
 ORDER BY engagement_id, category
 """
 
+REPORT_QUERY = """
+SELECT f.id, f.severity, f.description, f.sid, e.verification_ref, e.asset_value
+FROM findings f
+LEFT JOIN evidence e ON e.finding_id = f.id
+WHERE f.status = 'confirmed'
+ORDER BY f.created_at
+"""
+
 ACTIVE_SCOPES_QUERY = """
 SELECT sid, pattern, scope_type, status
 FROM scope_registry
 WHERE engagement_id = %s AND status = 'active'
 ORDER BY pattern
+"""
+
+CUSTOMERS_QUERY = """
+SELECT id, name, description, scope_summary, created_at
+FROM customers
+ORDER BY created_at DESC
+"""
+
+INSERT_CUSTOMER_QUERY = """
+INSERT INTO customers (name, description, scope_summary)
+VALUES (%s, %s, %s)
 """
 
 MAX_SKILL_BYTES = 1_000_000
@@ -69,17 +94,20 @@ TEMPLATES = {
     .success { color: #006400; }
     pre { background: #f4f4f4; padding: 1rem; overflow: auto; }
     label { display: block; margin: .7rem 0; }
-    input, select { display: block; margin-top: .25rem; min-width: 280px; }
+    input, select, textarea { display: block; margin-top: .25rem; min-width: 280px; }
   </style>
 </head>
 <body>
   <nav>
     <a href="/">Dashboard</a>
+    <a href="/customers">Customers</a>
     <a href="/engagements">Engagements</a>
     <a href="/findings">Findings</a>
     <a href="/coverage">Coverage</a>
+    <a href="/reports">Reports</a>
     <a href="/tasks">Plan task</a>
     <a href="/skills">Skills</a>
+    <a href="/llm">Test LLM</a>
   </nav>
   <main>
     <h1>{{ title }}</h1>
@@ -87,6 +115,26 @@ TEMPLATES = {
   </main>
 </body>
 </html>
+""",
+    "customers.html": """{% extends "base.html" %}
+{% block content %}
+<h2>Add customer</h2>
+<form method="post" action="/customers">
+  <label>Name <input name="name" required></label>
+  <label>Description <textarea name="description" rows="3"></textarea></label>
+  <label>Scope summary <textarea name="scope_summary" rows="4" required></textarea></label>
+  <button type="submit">Add customer</button>
+</form>
+<h2>Customers</h2>
+<table>
+  <thead><tr><th>Name</th><th>Description</th><th>Scope summary</th><th>Created</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr><td>{{ row.name }}</td><td>{{ row.description }}</td><td>{{ row.scope_summary }}</td><td>{{ row.created_at }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
 """,
     "dashboard.html": """{% extends "base.html" %}
 {% block content %}
@@ -153,11 +201,13 @@ TEMPLATES = {
       {% endfor %}
     </select>
   </label>
+  <label>Max workers <input type="number" name="max_workers" value="3" min="1" max="3"></label>
   <button type="submit">Plan task</button>
+  <button type="submit" formaction="/tasks/plan-multi">Plan with agent</button>
 </form>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if task_json %}
-  <h2>Planned task</h2>
+  <h2>Planned tasks</h2>
   <pre>{{ task_json }}</pre>
   <p>Execution requires a registered worker and ScopeSentry.</p>
 {% endif %}
@@ -166,6 +216,7 @@ TEMPLATES = {
     "skills.html": """{% extends "base.html" %}
 {% block content %}
 {% if uploaded %}<p class="success">Uploaded skill: {{ uploaded }}</p>{% endif %}
+{% if reviewed %}<p class="success">Review updated: {{ reviewed }}</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <h2>Upload skill</h2>
 <form method="post" action="/skills/upload" enctype="multipart/form-data">
@@ -184,14 +235,54 @@ TEMPLATES = {
 {% endif %}
 <h2>Skills</h2>
 <table>
-  <thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Triggers</th></tr></thead>
+  <thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Triggers</th><th>Review</th><th>Actions</th></tr></thead>
   <tbody>
   {% for skill in skills %}
-    <tr><td>{{ skill.name }}</td><td>{{ skill.version }}</td><td>{{ skill.description }}</td><td>{{ skill.triggers | join(', ') }}</td></tr>
+    <tr>
+      <td>{{ skill.name }}</td>
+      <td>{{ skill.version }}</td>
+      <td>{{ skill.description }}</td>
+      <td>{{ skill.triggers | join(', ') }}</td>
+      <td>{{ reviews.get(skill.name, 'review') }}</td>
+      <td>
+        <form method="post" action="/skills/{{ skill.name }}/review">
+          <select name="status">
+            <option value="review">Review</option>
+            <option value="approved">Approve</option>
+            <option value="rejected">Reject</option>
+          </select>
+          <button type="submit">Save</button>
+        </form>
+      </td>
+    </tr>
   {% endfor %}
   </tbody>
 </table>
 <p>Skills are references. Execution requires a registered worker and ScopeSentry.</p>
+{% endblock %}
+""",
+    "report.html": """{% extends "base.html" %}
+{% block content %}
+<h2>Report preview</h2>
+<pre>{{ report_md }}</pre>
+{% endblock %}
+""",
+    "llm.html": """{% extends "base.html" %}
+{% block content %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/llm/test">
+  <label>Model
+    <select name="model" required>
+    {% for model in models %}
+      <option value="{{ model }}" {% if model == selected_model %}selected{% endif %}>{{ model }}</option>
+    {% endfor %}
+    </select>
+  </label>
+  <label>Prompt <textarea name="prompt" rows="6" required>{{ prompt }}</textarea></label>
+  <button type="submit">Run test</button>
+</form>
+{% if response %}<h2>Response</h2><pre>{{ response }}</pre>{% endif %}
+<p>Calls local Ollama only.</p>
 {% endblock %}
 """,
 }
@@ -214,16 +305,106 @@ def fetch_all(query: str, params: tuple = ()) -> list[dict]:
         return conn.execute(query, params).fetchall()
 
 
+def execute(query: str, params: tuple = ()) -> None:
+    database_url = os.environ.get("DATABASE_URL", "postgresql:///hugin")
+    with psycopg.connect(database_url) as conn:
+        conn.execute(query, params)
+        conn.commit()
+
+
 def skills_directory() -> Path:
     return Path(os.environ.get("HUGIN_SKILLS_DIR", "skills"))
 
 
+def review_store() -> SkillReviewStore:
+    return SkillReviewStore(skills_directory() / "review.json")
+
+
+def approved_skills(library: SkillLibrary) -> list:
+    store = review_store()
+    return [skill for skill in library.all() if store.is_approved(skill.name)]
+
+
+def ollama_base_url() -> str:
+    return os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/")
+
+
+def ollama_models() -> list[str]:
+    try:
+        response = httpx.get(f"{ollama_base_url()}/api/tags", timeout=5)
+        response.raise_for_status()
+        return [model["name"] for model in response.json().get("models", [])]
+    except (httpx.HTTPError, ValueError, KeyError):
+        return []
+
+
+def run_llm_test(model: str, prompt: str) -> str:
+    config = TierConfig(
+        base_url=f"{ollama_base_url()}/v1",
+        model=model,
+        role="GUI_Test",
+        timeout_ms=120000,
+        temperature=0.2,
+    )
+    client = OllamaClient()
+    try:
+        return client.chat_completion(config, [{"role": "user", "content": prompt}])
+    finally:
+        client.close()
+
+
+def planner_config() -> TierConfig:
+    return TierConfig(
+        base_url=f"{ollama_base_url()}/v1",
+        model=os.environ.get("HUGIN_PLANNER_MODEL", "gemma4:latest"),
+        role="Planning_Agent",
+        timeout_ms=120000,
+        temperature=0.2,
+    )
+
+
+def build_report(rows: list[dict]) -> str:
+    lines = ["# Pentest Report", "", "## Findings", ""]
+    if not rows:
+        lines.append("No confirmed findings.")
+    for row in rows:
+        lines.extend(
+            [
+                f"### {row['description']}",
+                "",
+                f"- Severity: {row['severity']}",
+                f"- Evidence: {row['verification_ref'] or 'N/A'}",
+                f"- Asset: {row['asset_value'] or 'N/A'}",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "## Impact",
+            "",
+            "[Operator to complete]",
+            "",
+            "## Remediation",
+            "",
+            "[Operator to complete]",
+            "",
+            "## Company solutions",
+            "",
+            "[Operator to complete]",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def render_skills(status_code: int = 200, **context) -> HTMLResponse:
     library = SkillLibrary(skills_directory())
+    store = review_store()
     return render(
         "skills.html",
         title="Skills",
         skills=library.all(),
+        reviews={skill.name: store.status(skill.name) for skill in library.all()},
         errors=library.errors,
         status_code=status_code,
         **context,
@@ -255,6 +436,21 @@ def dashboard() -> HTMLResponse:
     return render("dashboard.html", title="Dashboard", counts=counts)
 
 
+@app.get("/customers", response_class=HTMLResponse)
+def customers_page() -> HTMLResponse:
+    return render("customers.html", title="Customers", rows=fetch_all(CUSTOMERS_QUERY))
+
+
+@app.post("/customers", response_class=HTMLResponse)
+def create_customer(
+    name: str = Form(...),
+    description: str = Form(""),
+    scope_summary: str = Form(...),
+) -> HTMLResponse:
+    execute(INSERT_CUSTOMER_QUERY, (name, description, scope_summary))
+    return RedirectResponse(url="/customers", status_code=303)
+
+
 @app.get("/engagements", response_class=HTMLResponse)
 def engagements() -> HTMLResponse:
     return render("engagements.html", title="Engagements", rows=fetch_all(ENGAGEMENTS_QUERY))
@@ -270,9 +466,18 @@ def coverage() -> HTMLResponse:
     return render("coverage.html", title="Coverage", rows=fetch_all(COVERAGE_QUERY))
 
 
+@app.get("/reports", response_class=HTMLResponse)
+def reports_page() -> HTMLResponse:
+    return render(
+        "report.html",
+        title="Reports",
+        report_md=build_report(fetch_all(REPORT_QUERY)),
+    )
+
+
 @app.get("/skills", response_class=HTMLResponse)
-def skills_page(uploaded: str | None = None) -> HTMLResponse:
-    return render_skills(uploaded=uploaded)
+def skills_page(uploaded: str | None = None, reviewed: str | None = None) -> HTMLResponse:
+    return render_skills(uploaded=uploaded, reviewed=reviewed)
 
 
 @app.post("/skills/upload", response_class=HTMLResponse)
@@ -309,13 +514,132 @@ async def upload_skill(file: UploadFile = File(...)):
     return RedirectResponse(url=f"/skills?uploaded={skill.name}", status_code=303)
 
 
+@app.get("/llm", response_class=HTMLResponse)
+def llm_page() -> HTMLResponse:
+    models = ollama_models()
+    error = None if models else "No Ollama models found. Is Ollama running?"
+    return render(
+        "llm.html",
+        title="Test LLM",
+        models=models,
+        prompt="Reply with OK",
+        selected_model=models[0] if models else "",
+        error=error,
+    )
+
+
+@app.post("/llm/test", response_class=HTMLResponse)
+def llm_test(model: str = Form(...), prompt: str = Form(...)) -> HTMLResponse:
+    models = ollama_models()
+    if model not in models:
+        return render(
+            "llm.html",
+            title="Test LLM",
+            models=models,
+            prompt=prompt,
+            selected_model=model,
+            error="Selected model is not installed.",
+        )
+    try:
+        response_text = run_llm_test(model, prompt)
+    except Exception as exc:
+        return render(
+            "llm.html",
+            title="Test LLM",
+            models=models,
+            prompt=prompt,
+            selected_model=model,
+            error=str(exc),
+        )
+    return render(
+        "llm.html",
+        title="Test LLM",
+        models=models,
+        prompt=prompt,
+        selected_model=model,
+        response=response_text,
+    )
+
+
+@app.post("/skills/{skill_name}/review", response_class=HTMLResponse)
+def review_skill(
+    skill_name: str,
+    status: str = Form(...),
+    user: str = Depends(authenticate),
+) -> HTMLResponse:
+    if SkillLibrary(skills_directory()).get(skill_name) is None:
+        return render_skills(error=f"Unknown skill '{skill_name}'.", status_code=404)
+    try:
+        review_store().set_status(skill_name, status, approved_by=user)
+    except ValueError as exc:
+        return render_skills(error=str(exc), status_code=400)
+    return RedirectResponse(url=f"/skills?reviewed={skill_name}", status_code=303)
+
+
+@app.get("/tasks/plan-multi", response_class=HTMLResponse)
+def plan_tasks_with_agent(
+    engagement_id: str,
+    intent: str,
+    max_workers: int = 3,
+) -> HTMLResponse:
+    engagements = fetch_all(ENGAGEMENTS_QUERY)
+    library = SkillLibrary(skills_directory())
+    scope_rows = fetch_all(ACTIVE_SCOPES_QUERY, (engagement_id,))
+    if not scope_rows:
+        return render(
+            "task.html",
+            title="Plan task",
+            engagements=engagements,
+            skills=approved_skills(library),
+            error="No active approved scope for this engagement.",
+        )
+
+    scopes = [
+        ScopeEntry(
+            sid=str(row["sid"]),
+            engagement_id=engagement_id,
+            pattern=row["pattern"],
+            scope_type=row["scope_type"],
+            status=row["status"],
+        )
+        for row in scope_rows
+    ]
+    client = OllamaClient()
+    try:
+        agent = PlanningAgent(Orchestrator(library), client, planner_config())
+        tasks = agent.plan(intent, engagement_id, scopes, max_workers=max_workers)
+    except (ApprovalRequired, ValueError, KeyError, httpx.HTTPError) as exc:
+        return render(
+            "task.html",
+            title="Plan task",
+            engagements=engagements,
+            skills=approved_skills(library),
+            error=str(exc),
+        )
+    finally:
+        client.close()
+
+    task_json = json.dumps(
+        [task.model_dump() for task in tasks],
+        indent=2,
+        default=str,
+    )
+    return render(
+        "task.html",
+        title="Plan task",
+        engagements=engagements,
+        skills=approved_skills(library),
+        task_json=task_json,
+    )
+
+
 @app.get("/tasks", response_class=HTMLResponse)
 def task_form() -> HTMLResponse:
     return render(
         "task.html",
         title="Plan task",
         engagements=fetch_all(ENGAGEMENTS_QUERY),
-        skills=SkillLibrary(skills_directory()).all(),
+        skills=approved_skills(SkillLibrary(skills_directory())),
     )
 
 
@@ -329,7 +653,7 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
             "task.html",
             title="Plan task",
             engagements=engagements,
-            skills=library.all(),
+            skills=approved_skills(library),
             error="No active approved scope for this engagement.",
         )
 
@@ -355,7 +679,7 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
             "task.html",
             title="Plan task",
             engagements=engagements,
-            skills=library.all(),
+            skills=approved_skills(library),
             error=str(exc),
         )
 
@@ -363,6 +687,6 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
         "task.html",
         title="Plan task",
         engagements=engagements,
-        skills=library.all(),
+        skills=approved_skills(library),
         task_json=task.model_dump_json(indent=2),
     )
