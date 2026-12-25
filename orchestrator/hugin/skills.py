@@ -1,14 +1,35 @@
+import re
 from pathlib import Path
 from typing import Iterable
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+_FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n?(.*)\Z", re.DOTALL)
+_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
-class Skill(BaseModel):
-    name: str
-    description: str
+class SkillMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    version: str = Field(default="1.0.0", min_length=1)
     triggers: list[str] = Field(default_factory=list)
+    inputs: list[str] = Field(default_factory=list)
+    outputs: list[str] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if not _NAME_RE.fullmatch(value):
+            raise ValueError(
+                "name must be a lowercase slug using letters, digits, '-' or '_'"
+            )
+        return value
+
+
+class Skill(SkillMetadata):
     path: Path
     content: str
 
@@ -29,25 +50,27 @@ class SkillLibrary:
                 continue
             skill = self._load_skill(path)
             if skill.name in skills:
-                raise ValueError(f"duplicate skill name: {skill.name}")
+                raise ValueError(
+                    f"duplicate skill name '{skill.name}' in {path} and {skills[skill.name].path}"
+                )
             skills[skill.name] = skill
         self._skills = skills
 
     def _load_skill(self, path: Path) -> Skill:
         text = path.read_text(encoding="utf-8")
-        if not text.startswith("---"):
-            raise ValueError(f"skill {path} is missing YAML frontmatter")
-        _, frontmatter, content = text.split("---", 2)
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        match = _FRONTMATTER_RE.match(text)
+        if match is None:
+            raise ValueError(f"skill {path} is missing valid YAML frontmatter")
+        frontmatter, content = match.groups()
         metadata = yaml.safe_load(frontmatter) or {}
         if not isinstance(metadata, dict):
             raise ValueError(f"skill {path} frontmatter must be a mapping")
-        return Skill(
-            name=str(metadata["name"]),
-            description=str(metadata["description"]),
-            triggers=[str(item) for item in metadata.get("triggers", [])],
-            path=path,
-            content=content.strip(),
-        )
+        try:
+            parsed = SkillMetadata.model_validate(metadata)
+        except ValidationError as exc:
+            raise ValueError(f"invalid skill {path}: {exc}") from exc
+        return Skill(**parsed.model_dump(), path=path, content=content.strip())
 
     def get(self, name: str) -> Skill | None:
         return self._skills.get(name)
@@ -59,7 +82,15 @@ class SkillLibrary:
         query = query.casefold()
         matches = []
         for skill in self.all():
-            haystack = " ".join([skill.name, skill.description, *skill.triggers]).casefold()
+            haystack = " ".join(
+                [
+                    skill.name,
+                    skill.description,
+                    *skill.triggers,
+                    *skill.inputs,
+                    *skill.outputs,
+                ]
+            ).casefold()
             if query in haystack:
                 matches.append(skill)
         return matches
