@@ -1,0 +1,26 @@
+{
+  "tier_1": {
+    "base_url": "http://127.0.0.1:11434/v1",
+    "model": "llama3:32b",
+    "role": "Lead_Reasoning_Agent",
+    "min_confidence": 0.75,
+    "timeout_ms": 60000,
+    "temperature": 0.2
+  },
+  "tier_2": {
+    "base_url": "http://127.0.0.1:11434/v1",
+    "model": "phi3:8b",
+    "role": "Triage_Classification_Agent",
+    "min_confidence": 0.75,
+    "timeout_ms": 15000,
+    "temperature": 0.0
+  },
+  "tier_3": {
+    "base_url": "http://127.0.0.1:11434/v1",
+    "model": "tinyllama",
+    "role": "Pre_Filter_Agent",
+    "min_confidence": 0.75,
+    "timeout_ms": 5000,
+    "temperature": 0.0
+  }
+}

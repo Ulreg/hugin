@@ -1,0 +1,26 @@
+# Hugin architecture
+
+Hugin is a local-first orchestration and safety framework. The repository currently implements the defensive control plane; it does not include offensive tool implementations.
+
+## Components
+
+- `db/schema.sql`: PostgreSQL persistence for engagements, scope approvals, nonces, audit events, findings, evidence, and coverage.
+- `proxy/`: Go mTLS forward proxy with DNS resolution and scope enforcement at the proxy.
+- `orchestrator/`: Python package for Ollama tier routing, internal CA issuance, WebAuthn approvals, skill loading, and task orchestration.
+- `skills/`: instructor-maintained Markdown references loaded at runtime.
+
+## Approval flow
+
+A scope starts as `requested` or `pending_approval`. An operator decision moves it to `active` or `denied`. Revocation moves an active scope to `revoked`. The proxy only accepts `active` entries and fails closed on unknown, inactive, malformed, or mixed-engagement certificates.
+
+## Network enforcement
+
+Task containers must not have a direct route to external networks. All egress must pass through the ScopeSentry proxy. The proxy resolves DNS itself, requires an active domain match for hostnames, and requires every resolved IP to match an active IP or CIDR entry before dialing.
+
+## Findings and evidence
+
+A finding can only become `confirmed` when the database finds verified evidence bound to the same scope. The constraint is deferred so a transaction can insert a finding, add evidence, and confirm it before commit.
+
+## Coverage
+
+`coverage_items` records tested and untested assets by category. The `engagement_coverage` view reports totals, tested counts, gaps, and coverage percentage per engagement and category.
