@@ -76,6 +76,21 @@ class OllamaClient:
         content = response.json()["choices"][0]["message"]["content"]
         return json.loads(content)
 
+    def chat_completion(self, config: TierConfig, messages: list[dict]) -> str:
+        payload = {
+            "model": config.model,
+            "messages": messages,
+            "stream": False,
+            "temperature": config.temperature,
+        }
+        response = self._client.post(
+            f"{config.base_url.rstrip('/')}/chat/completions",
+            json=payload,
+            timeout=config.timeout_ms / 1000,
+        )
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]["content"]
+
     def close(self) -> None:
         self._client.close()
 

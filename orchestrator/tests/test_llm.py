@@ -1,5 +1,5 @@
 from hugin.config import RouterConfig, TierConfig
-from hugin.llm import TierRouter
+from hugin.llm import OllamaClient, TierRouter
 
 
 class FakeClient:
@@ -128,3 +128,20 @@ def test_tier3_low_confidence_continues_to_tier2():
     result = router.classify_error("Connection timed out")
     assert result.error_type == "timeout"
     assert client.calls == ["tiny", "triage"]
+
+
+def test_ollama_client_chat_completion(monkeypatch):
+    client = OllamaClient()
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "OK"}}]}
+
+    monkeypatch.setattr(client._client, "post", lambda *args, **kwargs: FakeResponse())
+    config = TierConfig(base_url="http://ollama/v1", model="test-model", role="test")
+    messages = [{"role": "user", "content": "Hello"}]
+    assert client.chat_completion(config, messages) == "OK"
+    client.close()
