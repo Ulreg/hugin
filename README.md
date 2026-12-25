@@ -32,7 +32,7 @@ Example configuration is in `examples/`. The proxy defaults to `127.0.0.1:8443`;
 
 ## Operator GUI (first version)
 
-The GUI is a local management interface for engagements, findings, coverage, and task planning. It does not execute network tools directly.
+The GUI is a local management interface for engagements, findings, coverage, task planning, and skill management. It does not execute network tools directly. The Skills page can upload and validate Markdown skills, which then become available in Plan task.
 
 ```bash
 cd orchestrator
@@ -46,7 +46,7 @@ export HUGIN_SKILLS_DIR="$PWD/skills"
 PYTHONPATH=orchestrator uvicorn hugin.gui:app --host 127.0.0.1 --port 8000
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000) with username `operator` (or `HUGIN_GUI_USERNAME`) and the chosen password. Keep the GUI on loopback; do not expose it publicly.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) with username `operator` (or `HUGIN_GUI_USERNAME`) and the chosen password. Keep the GUI on loopback; do not expose it publicly. Uploaded skills are written to `HUGIN_SKILLS_DIR`; use a persistent mounted directory for production.
 
 ## Safety model
 

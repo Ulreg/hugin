@@ -34,6 +34,22 @@ class Skill(SkillMetadata):
     content: str
 
 
+def parse_skill(text: str, source: str | Path = "<memory>") -> Skill:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    match = _FRONTMATTER_RE.match(text)
+    if match is None:
+        raise ValueError(f"skill {source} is missing valid YAML frontmatter")
+    frontmatter, content = match.groups()
+    metadata = yaml.safe_load(frontmatter) or {}
+    if not isinstance(metadata, dict):
+        raise ValueError(f"skill {source} frontmatter must be a mapping")
+    try:
+        parsed = SkillMetadata.model_validate(metadata)
+    except ValidationError as exc:
+        raise ValueError(f"invalid skill {source}: {exc}") from exc
+    return Skill(**parsed.model_dump(), path=Path(source), content=content.strip())
+
+
 class SkillLibrary:
     def __init__(self, directory: str | Path):
         self.directory = Path(directory)
@@ -57,20 +73,7 @@ class SkillLibrary:
         self._skills = skills
 
     def _load_skill(self, path: Path) -> Skill:
-        text = path.read_text(encoding="utf-8")
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-        match = _FRONTMATTER_RE.match(text)
-        if match is None:
-            raise ValueError(f"skill {path} is missing valid YAML frontmatter")
-        frontmatter, content = match.groups()
-        metadata = yaml.safe_load(frontmatter) or {}
-        if not isinstance(metadata, dict):
-            raise ValueError(f"skill {path} frontmatter must be a mapping")
-        try:
-            parsed = SkillMetadata.model_validate(metadata)
-        except ValidationError as exc:
-            raise ValueError(f"invalid skill {path}: {exc}") from exc
-        return Skill(**parsed.model_dump(), path=path, content=content.strip())
+        return parse_skill(path.read_text(encoding="utf-8"), path)
 
     def get(self, name: str) -> Skill | None:
         return self._skills.get(name)
