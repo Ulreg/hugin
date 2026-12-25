@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hugin-orchestrator"
+version = "0.1.0"
+description = "Local-first orchestration and safety controls for Hugin"
+requires-python = ">=3.11"
+dependencies = [
+    "cryptography>=42",
+    "fido2>=1.1",
+    "httpx>=0.27",
+    "psycopg[binary]>=3.1",
+    "pydantic>=2.7",
+    "PyYAML>=6",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["hugin*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
