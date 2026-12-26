@@ -11,7 +11,7 @@ Hugin is a local-first orchestration and safety framework. The repository curren
 
 ## Approval flow
 
-A scope starts as `requested` or `pending_approval`. An operator decision moves it to `active` or `denied`. Revocation moves an active scope to `revoked`. The proxy only accepts `active` entries with an explicit destination port and fails closed on unknown or inactive scopes, malformed certificates, portless scopes, and mixed-engagement certificates. The port is included in the canonical WebAuthn scope request so approval cannot be transferred to a different socket.
+A scope starts as `requested` or `pending_approval`. An operator decision moves it to `active` or `denied`. Revocation moves an active scope to `revoked`. The GUI scope workflow uses the authenticated operator's Basic Auth identity and an explicit Approve/Deny confirmation bound to the pending row's exact pattern, type, port, and reason. The separate WebAuthn helpers remain available for hardware-key approval flows. The proxy only accepts `active` entries with an explicit destination port and fails closed on unknown or inactive scopes, malformed certificates, portless scopes, and mixed-engagement certificates. The port is included in the canonical WebAuthn scope request so approval cannot be transferred to a different socket.
 
 ## Network enforcement
 

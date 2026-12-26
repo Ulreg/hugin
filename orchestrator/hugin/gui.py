@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import os
 import secrets
@@ -63,6 +64,15 @@ WHERE engagement_id = %s AND status = 'active'
 ORDER BY pattern
 """
 
+SCOPES_QUERY = """
+SELECT s.sid, s.engagement_id, e.name AS engagement_name,
+       s.pattern, s.scope_type, s.port, s.status, s.requested_by,
+       s.approved_by, s.approved_at, s.reason, s.created_at
+FROM scope_registry s
+JOIN engagements e ON e.id = s.engagement_id
+ORDER BY s.created_at DESC
+"""
+
 CUSTOMERS_QUERY = """
 SELECT id, name, description, scope_summary, created_at
 FROM customers
@@ -80,6 +90,27 @@ VALUES (%s, %s, %s)
 """
 
 ENGAGEMENT_STATUSES = {"planned", "active", "completed", "archived"}
+SCOPE_TYPES = {"domain", "cidr", "ip"}
+
+INSERT_SCOPE_QUERY = """
+INSERT INTO scope_registry (
+    engagement_id, pattern, scope_type, port, status, requested_by, reason, source
+)
+SELECT e.id, %s, %s, %s, 'pending_approval', %s, %s, 'gui'
+FROM engagements e
+WHERE e.id = %s
+"""
+
+UPDATE_SCOPE_DECISION_QUERY = """
+UPDATE scope_registry
+SET status = %s, approved_by = %s, approved_at = NOW(), updated_at = NOW()
+WHERE sid = %s
+  AND status = 'pending_approval'
+  AND pattern = %s
+  AND scope_type = %s
+  AND port = %s
+  AND reason = %s
+"""
 
 MAX_SKILL_BYTES = 1_000_000
 
@@ -109,6 +140,7 @@ TEMPLATES = {
     <a href="/">Dashboard</a>
     <a href="/customers">Customers</a>
     <a href="/engagements">Engagements</a>
+    <a href="/scopes">Scopes</a>
     <a href="/findings">Findings</a>
     <a href="/coverage">Coverage</a>
     <a href="/reports">Reports</a>
@@ -178,6 +210,64 @@ TEMPLATES = {
   <tbody>
   {% for row in rows %}
     <tr><td>{{ row.name }}</td><td>{{ row.id }}</td><td>{{ row.status }}</td><td>{{ row.scope_count }}</td><td>{{ row.created_at }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
+""",
+    "scopes.html": """{% extends "base.html" %}
+{% block content %}
+<h2>Request scope</h2>
+<form method="post" action="/scopes">
+  <label>Engagement
+    <select name="engagement_id" required>
+    {% for row in engagements %}
+      <option value="{{ row.id }}">{{ row.name }} ({{ row.id }})</option>
+    {% endfor %}
+    </select>
+  </label>
+  <label>Pattern <input name="pattern" required></label>
+  <label>Type
+    <select name="scope_type">
+      <option value="ip">IP</option>
+      <option value="cidr">CIDR</option>
+      <option value="domain">Domain</option>
+    </select>
+  </label>
+  <label>Port <input type="number" name="port" min="1" max="65535" required></label>
+  <label>Reason <textarea name="reason" rows="3" required></textarea></label>
+  <button type="submit">Request approval</button>
+</form>
+<h2>Scopes</h2>
+<table>
+  <thead><tr><th>Engagement</th><th>SID</th><th>Pattern</th><th>Type</th><th>Port</th><th>Status</th><th>Reason</th><th>Requested by</th><th>Decision</th><th>Actions</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.engagement_name }}</td>
+      <td>{{ row.sid }}</td>
+      <td>{{ row.pattern }}</td>
+      <td>{{ row.scope_type }}</td>
+      <td>{{ row.port if row.port is not none else "—" }}</td>
+      <td>{{ row.status }}</td>
+      <td>{{ row.reason }}</td>
+      <td>{{ row.requested_by }}</td>
+      <td>{{ row.approved_by or "—" }}{% if row.approved_at %} {{ row.approved_at }}{% endif %}</td>
+      <td>
+      {% if row.status == "pending_approval" and row.port is not none %}
+        <form method="post" action="/scopes/{{ row.sid }}/decision">
+          <input type="hidden" name="expected_pattern" value="{{ row.pattern }}">
+          <input type="hidden" name="expected_scope_type" value="{{ row.scope_type }}">
+          <input type="hidden" name="expected_port" value="{{ row.port }}">
+          <input type="hidden" name="expected_reason" value="{{ row.reason }}">
+          <button type="submit" name="decision" value="approve">Approve</button>
+          <button type="submit" name="decision" value="deny">Deny</button>
+        </form>
+      {% else %}
+        —
+      {% endif %}
+      </td>
+    </tr>
   {% endfor %}
   </tbody>
 </table>
@@ -333,11 +423,33 @@ def fetch_all(query: str, params: tuple = ()) -> list[dict]:
         return conn.execute(query, params).fetchall()
 
 
-def execute(query: str, params: tuple = ()) -> None:
+def execute(query: str, params: tuple = ()) -> int:
     database_url = os.environ.get("DATABASE_URL", "postgresql:///hugin")
     with psycopg.connect(database_url) as conn:
-        conn.execute(query, params)
+        rowcount = conn.execute(query, params).rowcount
         conn.commit()
+        return rowcount
+
+
+def normalize_scope_pattern(pattern: str, scope_type: str) -> str:
+    pattern = pattern.strip()
+    if not pattern:
+        raise ValueError("Scope pattern is required")
+    if scope_type == "ip":
+        try:
+            return str(ipaddress.ip_address(pattern))
+        except ValueError as exc:
+            raise ValueError("Invalid IP address") from exc
+    if scope_type == "cidr":
+        try:
+            return str(ipaddress.ip_network(pattern, strict=True))
+        except ValueError as exc:
+            raise ValueError("Invalid CIDR network") from exc
+    if scope_type == "domain":
+        if any(char.isspace() for char in pattern) or "/" in pattern:
+            raise ValueError("Invalid domain pattern")
+        return pattern
+    raise ValueError("Invalid scope type")
 
 
 def skills_directory() -> Path:
@@ -500,6 +612,80 @@ def create_engagement(
     execute(INSERT_ENGAGEMENT_QUERY, (name, description, status))
     destination = "/tasks" if return_to == "/tasks" else "/engagements"
     return RedirectResponse(url=destination, status_code=303)
+
+
+@app.get("/scopes", response_class=HTMLResponse)
+def scopes_page() -> HTMLResponse:
+    return render(
+        "scopes.html",
+        title="Scopes",
+        engagements=fetch_all(ENGAGEMENTS_QUERY),
+        rows=fetch_all(SCOPES_QUERY),
+    )
+
+
+@app.post("/scopes", response_class=HTMLResponse)
+def create_scope(
+    engagement_id: str = Form(...),
+    pattern: str = Form(...),
+    scope_type: str = Form(...),
+    port: int = Form(...),
+    reason: str = Form(...),
+    user: str = Depends(authenticate),
+) -> HTMLResponse:
+    if scope_type not in SCOPE_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid scope type")
+    reason = reason.strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="Scope reason is required")
+    if not 1 <= port <= 65535:
+        raise HTTPException(status_code=400, detail="Port must be between 1 and 65535")
+    try:
+        pattern = normalize_scope_pattern(pattern, scope_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    inserted = execute(
+        INSERT_SCOPE_QUERY,
+        (pattern, scope_type, port, user, reason, engagement_id),
+    )
+    if inserted != 1:
+        raise HTTPException(status_code=400, detail="Unknown engagement")
+    return RedirectResponse(url="/scopes", status_code=303)
+
+
+@app.post("/scopes/{sid}/decision", response_class=HTMLResponse)
+def decide_scope(
+    sid: str,
+    decision: str = Form(...),
+    expected_pattern: str = Form(...),
+    expected_scope_type: str = Form(...),
+    expected_port: int = Form(...),
+    expected_reason: str = Form(...),
+    user: str = Depends(authenticate),
+) -> HTMLResponse:
+    if decision not in {"approve", "deny"}:
+        raise HTTPException(status_code=400, detail="Invalid scope decision")
+    if not 1 <= expected_port <= 65535:
+        raise HTTPException(status_code=400, detail="Invalid scope port")
+    status = "active" if decision == "approve" else "denied"
+    updated = execute(
+        UPDATE_SCOPE_DECISION_QUERY,
+        (
+            status,
+            user,
+            sid,
+            expected_pattern,
+            expected_scope_type,
+            expected_port,
+            expected_reason,
+        ),
+    )
+    if updated != 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Scope is no longer pending or the request changed",
+        )
+    return RedirectResponse(url="/scopes", status_code=303)
 
 
 @app.get("/findings", response_class=HTMLResponse)

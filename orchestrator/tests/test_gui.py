@@ -58,6 +58,23 @@ Review reference.
                     "scope_count": 1,
                 }
             ]
+        if query == gui.SCOPES_QUERY:
+            return [
+                {
+                    "sid": "scope-1",
+                    "engagement_id": "engagement-1",
+                    "engagement_name": "Test engagement",
+                    "pattern": "127.0.0.1",
+                    "scope_type": "ip",
+                    "port": 3001,
+                    "status": "pending_approval",
+                    "requested_by": "operator",
+                    "approved_by": None,
+                    "approved_at": None,
+                    "reason": "Local Juice Shop test",
+                    "created_at": "2026-01-01",
+                }
+            ]
         if query == gui.FINDINGS_QUERY:
             return [
                 {
@@ -132,6 +149,15 @@ def test_task_page_has_create_engagement_form(client):
     assert response.status_code == 200
     assert 'action="/engagements"' in response.text
     assert 'value="/tasks"' in response.text
+
+
+def test_scopes_page(client):
+    response = client.get("/scopes", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "Request scope" in response.text
+    assert "127.0.0.1" in response.text
+    assert "Approve" in response.text
+    assert "Deny" in response.text
 
 
 def test_findings(client):
@@ -288,6 +314,147 @@ def test_create_engagement_rejects_invalid_status(client, monkeypatch):
     )
     assert response.status_code == 400
     assert not calls
+
+
+def test_create_scope(client, monkeypatch):
+    calls = []
+
+    def fake_execute(query, params=()):
+        calls.append((query, params))
+        return 1
+
+    monkeypatch.setattr(gui, "execute", fake_execute)
+    response = client.post(
+        "/scopes",
+        data={
+            "engagement_id": "engagement-1",
+            "pattern": "127.0.0.1",
+            "scope_type": "ip",
+            "port": 3001,
+            "reason": "Local Juice Shop test",
+        },
+        auth=("operator", "test-password"),
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/scopes"
+    assert calls == [
+        (
+            gui.INSERT_SCOPE_QUERY,
+            (
+                "127.0.0.1",
+                "ip",
+                3001,
+                "operator",
+                "Local Juice Shop test",
+                "engagement-1",
+            ),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "scope_data",
+    [
+        {"pattern": "not-an-ip", "scope_type": "ip", "port": 3001},
+        {"pattern": "127.0.0.1", "scope_type": "ip", "port": 0},
+        {"pattern": "127.0.0.1/24", "scope_type": "cidr", "port": 3001},
+        {"pattern": "example.com", "scope_type": "invalid", "port": 443},
+    ],
+)
+def test_create_scope_rejects_invalid_input(client, monkeypatch, scope_data):
+    calls = []
+    monkeypatch.setattr(gui, "execute", lambda query, params=(): calls.append((query, params)))
+    response = client.post(
+        "/scopes",
+        data={
+            "engagement_id": "engagement-1",
+            "reason": "Local Juice Shop test",
+            **scope_data,
+        },
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 400
+    assert not calls
+
+
+def test_decide_scope(client, monkeypatch):
+    calls = []
+
+    def fake_execute(query, params=()):
+        calls.append((query, params))
+        return 1
+
+    monkeypatch.setattr(gui, "execute", fake_execute)
+    response = client.post(
+        "/scopes/scope-1/decision",
+        data={
+            "decision": "approve",
+            "expected_pattern": "127.0.0.1",
+            "expected_scope_type": "ip",
+            "expected_port": 3001,
+            "expected_reason": "Local Juice Shop test",
+        },
+        auth=("operator", "test-password"),
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/scopes"
+    assert calls == [
+        (
+            gui.UPDATE_SCOPE_DECISION_QUERY,
+            (
+                "active",
+                "operator",
+                "scope-1",
+                "127.0.0.1",
+                "ip",
+                3001,
+                "Local Juice Shop test",
+            ),
+        )
+    ]
+
+
+def test_deny_scope(client, monkeypatch):
+    calls = []
+
+    def fake_execute(query, params=()):
+        calls.append((query, params))
+        return 1
+
+    monkeypatch.setattr(gui, "execute", fake_execute)
+    response = client.post(
+        "/scopes/scope-1/decision",
+        data={
+            "decision": "deny",
+            "expected_pattern": "127.0.0.1",
+            "expected_scope_type": "ip",
+            "expected_port": 3001,
+            "expected_reason": "Local Juice Shop test",
+        },
+        auth=("operator", "test-password"),
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert calls[0][1][0] == "denied"
+    assert calls[0][1][1] == "operator"
+
+
+def test_decide_scope_rejects_stale_request(client, monkeypatch):
+    monkeypatch.setattr(gui, "execute", lambda query, params=(): 0)
+    response = client.post(
+        "/scopes/scope-1/decision",
+        data={
+            "decision": "deny",
+            "expected_pattern": "127.0.0.1",
+            "expected_scope_type": "ip",
+            "expected_port": 3001,
+            "expected_reason": "Local Juice Shop test",
+        },
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 409
 
 
 def test_reports_page(client):

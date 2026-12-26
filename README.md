@@ -39,7 +39,7 @@ psql -d hugin -f db/migrations/002_scope_ports.sql
 
 ## Operator GUI (first version)
 
-The GUI is a local management interface for customers, engagements, findings, coverage, task planning, skill management, and reports. The Engagements and Plan task pages include a form for creating engagements. Creating an engagement does not approve scope or start network execution. The GUI does not execute network tools directly. The Skills page can upload and validate Markdown skills, which then become available in Plan task after approval. All skills require approval before use; review state is stored in `HUGIN_SKILLS_DIR/review.json`. The planning agent can create up to three tasks using approved skills. The Reports page provides a safe report template with findings, evidence, impact, remediation, and company solutions. The LLM test page calls local Ollama models directly.
+The GUI is a local management interface for customers, engagements, scopes, findings, coverage, task planning, skill management, and reports. The Engagements and Plan task pages include a form for creating engagements. The Scopes page can request a scope and record an authenticated operator's Approve/Deny decision bound to the exact pending scope. Creating an engagement or requesting a scope does not approve scope or start network execution. The GUI does not execute network tools directly. The Skills page can upload and validate Markdown skills, which then become available in Plan task after approval. All skills require approval before use; review state is stored in `HUGIN_SKILLS_DIR/review.json`. The planning agent can create up to three tasks using approved skills. The Reports page provides a safe report template with findings, evidence, impact, remediation, and company solutions. The LLM test page calls local Ollama models directly.
 
 ```bash
 cd orchestrator
@@ -61,6 +61,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) with username `operator` (or
 - A hostname must match an approved domain and every resolved IP must match an approved IP/CIDR; the destination port must also match the approved socket.
 - Scope entries without a port are denied until reviewed and assigned a port.
 - Worker certificates are short-lived and signed by an internal CA.
-- WebAuthn approval challenges are bound to the exact scope request and are single-use.
+- GUI scope decisions use the authenticated operator's Basic Auth identity and an explicit confirmation bound to the exact pending scope.
+- Standalone WebAuthn approval challenges are bound to the exact scope request and are single-use.
 - Findings cannot become `confirmed` without verified evidence in the database.
 - LLM triage fails open to the main model on errors or low confidence.
