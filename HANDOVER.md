@@ -10,7 +10,7 @@ Der er ikke udført scanning eller test mod eksterne kundedomæner som en del af
 
 ## Status på `main`
 
-Ved denne opdatering var `origin/main` på merge-commit `598e748` (PR #15 er merged). Port-/socket-kontrol og GUI-oprettelse af engagements er implementeret; scope-anmodning/godkendelse tilføjes med denne ændring, mens worker-udførelse og den lokale proxytest stadig afventer.
+Ved denne opdatering var `origin/main` på merge-commit `e42a754` (PR #16 er merged). Scope-workflow og GUI-oprettelse af engagements er implementeret; Skills-siden får nu in-place review og scrollbart SKILL.md-vindue, mens levende agent-aktivitet og den lokale proxytest stadig afventer.
 
 - [PR #1](https://github.com/Ulreg/hugin/pull/1): initielt framework med database, proxy, orchestrator, skills, tests og dokumentation. Merged.
 - [PR #2](https://github.com/Ulreg/hugin/pull/2): Tier 3 prefilter integreret i error classification. Merged.
@@ -27,6 +27,7 @@ Ved denne opdatering var `origin/main` på merge-commit `598e748` (PR #15 er mer
 - [PR #13](https://github.com/Ulreg/hugin/pull/13): opdateret projekt-handover. Merged.
 - [PR #14](https://github.com/Ulreg/hugin/pull/14): præcis port-/socket-kontrol for scopes. Merged.
 - [PR #15](https://github.com/Ulreg/hugin/pull/15): oprettelse af engagements i GUI'en. Merged.
+- [PR #16](https://github.com/Ulreg/hugin/pull/16): scope-anmodning og operator-godkendelse i GUI'en. Merged.
 
 ## Arkitektur
 
@@ -97,6 +98,7 @@ Den lokale GUI har Basic Auth og understøtter:
 - Oprettelse og visning af engagements samt visning af findings og coverage
 - Oprettelse af scope-anmodninger samt Approve/Deny bundet til den præcise pending-række
 - Skill-upload, visning af valideringsfejl og review-beslutninger
+- In-place skill-review uden side-hop samt scrollbart SKILL.md-vindue pr. skill
 - LLM-test mod lokal Ollama
 - Task-planlægning manuelt eller med planning agent
 - Rapportpreview for confirmed findings med manuelle afsnit til impact, remediation og company solutions
@@ -120,9 +122,9 @@ PR #9 ændrer filudvælgelsen til kun at indlæse `SKILL.md` og er merged uden a
 
 ## Verificeret status
 
-På GUI-scope-branchen er følgende kontroller kørt:
+På Skill-GUI-branchen er følgende kontroller kørt:
 
-- `cd orchestrator && PYTHONPATH=. pytest -q`: **63 passed**
+- `cd orchestrator && PYTHONPATH=. pytest -q`: **64 passed**
 - `cd proxy && go test ./...`: bestået
 - `cd proxy && go vet ./...`: bestået
 
@@ -180,7 +182,7 @@ Scope-anmodning/godkendelse og worker-opsætning for Juice Shop afventer lokal g
 4. **Findings/evidence er ikke integreret fuldt med worker flows.** Databasebeskyttelsen findes, men worker-indsamling og verifikation skal forbindes.
 5. **`DuplicateTriage.matched_finding_id`:** en lokal model udelod feltet ved `duplicate` og udløste `ValidationError`. Håndteringen skal afklares, eksempelvis som `ambiguous` eller en kontrolleret fallback.
 6. **WebAuthn med hardware security key er ikke testet.** Unit tests bruger fake server.
-7. **Skill Markdown-viewer mangler.** GUI'en viser metadata og review, men ikke en læsevisning af skill-indholdet.
+7. **Levende agent-aktivitet kan ikke følges.** GUI'en viser planlagte tasks og deres skill/status, men der er ikke persistent worker-aktivitet, heartbeat eller live running/completed-status.
 8. **Rapporten er en skabelon/preview.** Impact, remediation og company solutions udfyldes manuelt; der er ikke en fuld automatisk rapportpipeline.
 9. **Der mangler samlet deployment og CI.** Der findes ikke docker-compose, ét startscript eller GitHub Actions-workflow endnu.
 10. **Firefox kan ikke bruges direkte med mTLS-proxyen.** Brug `curl` med proxy- og certifikatflags til lokale tests.
@@ -193,7 +195,7 @@ Scope-anmodning/godkendelse og worker-opsætning for Juice Shop afventer lokal g
 4. Tilføj relation mellem customer og engagement samt GUI-styring af worker-udførelse.
 5. Implementér worker-udførelse og netværksisolering for task-containere.
 6. Integrér findings/evidence med worker flows og afklar håndteringen af `DuplicateTriage`.
-7. Tilføj skill Markdown-viewer, CI, docker-compose/startscript og hardware WebAuthn-test.
+7. Tilføj persistent agent-aktivitet/worker-status, CI, docker-compose/startscript og hardware WebAuthn-test.
 
 ## Nyttige kommandoer
 

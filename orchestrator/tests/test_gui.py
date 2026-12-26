@@ -209,6 +209,12 @@ def test_skills_page(client):
     assert response.status_code == 200
     assert "log-review" in response.text
     assert "Upload skill" in response.text
+    assert "View Markdown" in response.text
+    assert "Review reference." in response.text
+    assert "name: log-review" in response.text
+    assert "data-skill-review-form" in response.text
+    assert "data-review-confirmation" in response.text
+    assert "markdown-viewer" in response.text
 
 
 def test_skills_page_shows_invalid_skill_errors(client, tmp_path):
@@ -257,10 +263,29 @@ def test_review_skill(client, tmp_path):
         "/skills/log-review/review",
         data={"status": "rejected"},
         auth=("operator", "test-password"),
-        follow_redirects=True,
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == (
+        "/skills?reviewed=log-review#skill-log-review"
+    )
+    assert SkillReviewStore(tmp_path / "review.json").status("log-review") == "rejected"
+
+
+def test_review_skill_json_updates_without_redirect(client, tmp_path):
+    response = client.post(
+        "/skills/log-review/review",
+        data={"status": "approved"},
+        headers={"Accept": "application/json"},
+        auth=("operator", "test-password"),
     )
     assert response.status_code == 200
-    assert SkillReviewStore(tmp_path / "review.json").status("log-review") == "rejected"
+    assert response.json() == {
+        "skill": "log-review",
+        "status": "approved",
+        "reviewed_by": "operator",
+    }
+    assert SkillReviewStore(tmp_path / "review.json").status("log-review") == "approved"
 
 
 def test_customers_page(client):
