@@ -3,6 +3,7 @@ import pytest
 from hugin.orchestration import ApprovalRequired, Orchestrator, ScopeEntry
 from hugin.reviews import SkillReviewStore
 from hugin.skills import SkillLibrary
+from hugin.telemetry import InMemoryTelemetryStore
 
 
 def make_library(tmp_path, approved=True):
@@ -73,3 +74,54 @@ def test_orchestrator_dispatch_rechecks_approval(tmp_path):
     SkillReviewStore(tmp_path / "review.json").set_status("review", "rejected")
     with pytest.raises(ApprovalRequired, match="requires approval"):
         orchestrator.dispatch(task)
+
+
+def test_orchestrator_records_task_and_worker_telemetry(tmp_path):
+    store = InMemoryTelemetryStore()
+    orchestrator = Orchestrator(make_library(tmp_path), telemetry=store)
+    task = orchestrator.plan_task("review", "engagement-1", [active_scope()])
+
+    class Worker:
+        worker_id = "worker-1"
+
+        def execute(self, task):
+            return {"ok": True}
+
+    orchestrator.register_worker("review", Worker())
+    assert orchestrator.dispatch(task) == {"ok": True}
+    task_events = [
+        event for event in store.events if event["event_type"] == "task_status"
+    ]
+    assert [event["status"] for event in task_events] == [
+        "completed",
+        "running",
+        "ready",
+    ]
+    assert store.heartbeats["worker-1"]["status"] == "idle"
+    assert store.heartbeats["worker-1"]["task_id"] == task.id
+
+
+def test_orchestrator_records_failed_task_and_heartbeat(tmp_path):
+    store = InMemoryTelemetryStore()
+    orchestrator = Orchestrator(make_library(tmp_path), telemetry=store)
+    task = orchestrator.plan_task("review", "engagement-1", [active_scope()])
+
+    class Worker:
+        worker_id = "worker-1"
+
+        def execute(self, task):
+            raise RuntimeError("worker failed")
+
+    orchestrator.register_worker("review", Worker())
+    with pytest.raises(RuntimeError, match="worker failed"):
+        orchestrator.dispatch(task)
+    assert task.status == "failed"
+    assert store.events[0]["status"] == "error"
+    assert store.events[0]["detail"] == "worker failed"
+    failed_task = next(
+        event
+        for event in store.events
+        if event["event_type"] == "task_status" and event["status"] == "failed"
+    )
+    assert failed_task["detail"] == "worker failed"
+    assert store.heartbeats["worker-1"]["status"] == "error"

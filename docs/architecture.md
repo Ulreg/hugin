@@ -4,7 +4,7 @@ Hugin is a local-first orchestration and safety framework. The repository curren
 
 ## Components
 
-- `db/schema.sql`: PostgreSQL persistence for engagements, scope approvals, nonces, audit events, findings, evidence, and coverage.
+- `db/schema.sql`: PostgreSQL persistence for engagements, scope approvals, nonces, audit events, agent activity, worker heartbeats, findings, evidence, and coverage.
 - `proxy/`: Go mTLS forward proxy with DNS resolution and scope enforcement at the proxy.
 - `orchestrator/`: Python package for Ollama tier routing, internal CA issuance, WebAuthn approvals, skill loading, and task orchestration.
 - `skills/`: instructor-maintained Markdown references loaded at runtime.
@@ -12,6 +12,10 @@ Hugin is a local-first orchestration and safety framework. The repository curren
 ## Approval flow
 
 A scope starts as `requested` or `pending_approval`. An operator decision moves it to `active` or `denied`. Revocation moves an active scope to `revoked`. The GUI scope workflow uses the authenticated operator's Basic Auth identity and an explicit Approve/Deny confirmation bound to the pending row's exact pattern, type, port, and reason. The separate WebAuthn helpers remain available for hardware-key approval flows. The proxy only accepts `active` entries with an explicit destination port and fails closed on unknown or inactive scopes, malformed certificates, portless scopes, and mixed-engagement certificates. The port is included in the canonical WebAuthn scope request so approval cannot be transferred to a different socket.
+
+## Agent telemetry
+
+The orchestrator appends task lifecycle events (`ready`, `running`, `completed`, and `failed`) to `activity_events`. Workers can periodically report `idle`, `running`, `error`, or `stopped` heartbeats through the token-protected `/worker-api/heartbeats` endpoint. The current heartbeat is upserted in `worker_heartbeats`, while every heartbeat remains in the activity log. The Activity page derives each task's current status from its newest task event and marks heartbeats older than 30 seconds as `stale`.
 
 ## Network enforcement
 
