@@ -60,7 +60,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) with username `operator` (or
 
 Apply `db/migrations/003_agent_telemetry.sql` to an existing database. The authenticated **Activity** page shows persistent task status events, recent events, and worker heartbeats; `/api/activity` provides the same data as JSON. Worker rows older than 30 seconds are marked `stale`.
 
-Workers can report heartbeats to `POST /worker-api/heartbeats` with the `X-Hugin-Worker-Token` header matching `HUGIN_WORKER_TOKEN` and a JSON body containing `worker_id`, `skill_name`, `status` (`idle`, `running`, `error`, or `stopped`), and optional `task_id` and `detail`. The endpoint does not expose the token in logs or responses. Orchestrator task lifecycle events are persisted when `DATABASE_URL` is configured; GUI planning also records `ready` tasks through the configured telemetry store.
+Workers can report heartbeats to `POST /worker-api/heartbeats` with the `X-Hugin-Worker-Token` header matching `HUGIN_WORKER_TOKEN` and a JSON body containing `worker_id`, `skill_name`, `status` (`idle`, `running`, `error`, or `stopped`), and optional `task_id` and `detail`. The endpoint does not expose the token in logs or responses. Set `HUGIN_TELEMETRY_ENABLED=1` on worker hosts that construct `Orchestrator` directly to persist task lifecycle events through `DATABASE_URL`; without the opt-in, the default orchestrator uses a no-op store so tests and planning do not require telemetry tables. GUI planning and the worker heartbeat API use the configured PostgreSQL store and require migration `003_agent_telemetry.sql`.
 
 ## Safety model
 

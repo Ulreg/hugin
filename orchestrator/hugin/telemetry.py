@@ -183,6 +183,6 @@ class PostgresTelemetryStore:
 
 
 def default_telemetry_store() -> TelemetryStore:
-    if os.environ.get("DATABASE_URL"):
+    if os.environ.get("HUGIN_TELEMETRY_ENABLED") == "1":
         return PostgresTelemetryStore()
     return NullTelemetryStore()
