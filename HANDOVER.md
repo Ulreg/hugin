@@ -10,7 +10,7 @@ Der er ikke udført scanning eller test mod eksterne kundedomæner som en del af
 
 ## Status på `main`
 
-Ved denne opdatering var `origin/main` på merge-commit `c3c9c55` (PR #9 og PR #13 er merged). Port-/socket-kontrol er implementeret; de lokale Juice Shop-handlinger kræver migration og operatorens kørsel.
+Ved denne opdatering var `origin/main` på merge-commit `ff60d85` (PR #14 er merged). Port-/socket-kontrol er implementeret, og GUI'en kan oprette engagements; de lokale Juice Shop-handlinger kræver stadig migration, scope-godkendelse og operatorens kørsel.
 
 - [PR #1](https://github.com/Ulreg/hugin/pull/1): initielt framework med database, proxy, orchestrator, skills, tests og dokumentation. Merged.
 - [PR #2](https://github.com/Ulreg/hugin/pull/2): Tier 3 prefilter integreret i error classification. Merged.
@@ -25,6 +25,7 @@ Ved denne opdatering var `origin/main` på merge-commit `c3c9c55` (PR #9 og PR #
 - [PR #11](https://github.com/Ulreg/hugin/pull/11): review- og godkendelsesgate for skills. Merged.
 - [PR #12](https://github.com/Ulreg/hugin/pull/12): customer-workflow, planning agent og sikker rapportskabelon. Merged.
 - [PR #13](https://github.com/Ulreg/hugin/pull/13): opdateret projekt-handover. Merged.
+- [PR #14](https://github.com/Ulreg/hugin/pull/14): præcis port-/socket-kontrol for scopes. Merged.
 
 ## Arkitektur
 
@@ -92,13 +93,13 @@ Den lokale GUI har Basic Auth og understøtter:
 
 - Dashboard med tællinger
 - Oprettelse og visning af customers
-- Visning af engagements, findings og coverage
+- Oprettelse og visning af engagements samt visning af findings og coverage
 - Skill-upload, visning af valideringsfejl og review-beslutninger
 - LLM-test mod lokal Ollama
 - Task-planlægning manuelt eller med planning agent
 - Rapportpreview for confirmed findings med manuelle afsnit til impact, remediation og company solutions
 
-GUI'en udfører ikke selv netværksværktøjer. Der findes endnu ikke GUI-formularer til at oprette engagements, anmode om/godkende scopes eller starte worker-udførelse.
+GUI'en udfører ikke selv netværksværktøjer. Oprettelse af et engagement aktiverer ikke automatisk scope eller netværksudførelse. Der findes endnu ikke GUI-formularer til at anmode om/godkende scopes eller starte worker-udførelse.
 
 ### `skills/`
 
@@ -117,9 +118,9 @@ PR #9 ændrer filudvælgelsen til kun at indlæse `SKILL.md` og er merged uden a
 
 ## Verificeret status
 
-På portkontrol-branchen er følgende kontroller kørt:
+På GUI-engagement-branchen er følgende kontroller kørt:
 
-- `cd orchestrator && PYTHONPATH=. pytest -q`: **51 passed**
+- `cd orchestrator && PYTHONPATH=. pytest -q`: **54 passed**
 - `cd proxy && go test ./...`: bestået
 - `cd proxy && go vet ./...`: bestået
 
@@ -170,7 +171,7 @@ Der er endnu ikke oprettet et tilsvarende engagement/scope for Juice Shop, og de
 
 ## Kendte begrænsninger og åbne punkter
 
-1. **GUI-workflow er ufuldstændigt.** Der mangler oprettelse af engagements, scope-anmodninger/godkendelse og styring af worker-udførelse. Customers er ikke kædet til engagements.
+1. **GUI-workflow er ufuldstændigt.** Der mangler scope-anmodninger/godkendelse og styring af worker-udførelse. Customers er ikke kædet til engagements.
 2. **Task-udførelse er ikke end-to-end.** Der er orchestration og planning, men ingen fuld deployment med registrerede workers, task-containere og ScopeSentry-routing.
 3. **Netværksisolering er ikke implementeret.** Namespacing/iptables-kravene er dokumenteret, men ikke udrullet og testet som deployment.
 4. **Findings/evidence er ikke integreret fuldt med worker flows.** Databasebeskyttelsen findes, men worker-indsamling og verifikation skal forbindes.
@@ -183,10 +184,10 @@ Der er endnu ikke oprettet et tilsvarende engagement/scope for Juice Shop, og de
 
 ## Næste skridt
 
-1. Kør migration `002_scope_ports.sql` i det lokale database og opret Juice Shop-engagement samt scope-anmodning for `127.0.0.1:3001` som `pending_approval`.
+1. Kør migration `002_scope_ports.sql` i det lokale database, opret Juice Shop-engagement i GUI'en og opret scope-anmodning for `127.0.0.1:3001` som `pending_approval`.
 2. Godkend scope-posten som operator med tidsstempel, opret worker-certifikat med scope-SID’et og start ScopeSentry med et scope-snapshot der inkluderer porten.
 3. Kør én almindelig HTTP-request gennem proxyen og kontrollér både svaret og audit-loggens `target_host`, `target_ip` og `target_port`.
-4. Tilføj GUI-flow til engagement, scope-anmodning og operator-godkendelse, inklusive relation mellem customer og engagement.
+4. Tilføj GUI-flow til scope-anmodning og operator-godkendelse, inklusive relation mellem customer og engagement.
 5. Implementér worker-udførelse og netværksisolering for task-containere.
 6. Integrér findings/evidence med worker flows og afklar håndteringen af `DuplicateTriage`.
 7. Tilføj skill Markdown-viewer, CI, docker-compose/startscript og hardware WebAuthn-test.
