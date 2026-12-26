@@ -16,6 +16,7 @@ class ScopeEntry(BaseModel):
     engagement_id: str
     pattern: str
     scope_type: Literal["domain", "cidr", "ip"]
+    port: int | None = Field(default=None, ge=1, le=65535)
     status: Literal["requested", "pending_approval", "active", "denied", "revoked"]
 
 

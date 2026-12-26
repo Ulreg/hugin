@@ -22,7 +22,7 @@ class FakeFidoServer:
 
 
 def scope_request():
-    return {"sid": "scope-1", "target": "example.com", "reason": "education"}
+    return {"sid": "scope-1", "target": "example.com", "reason": "education", "port": 443}
 
 
 def test_challenge_is_bound_to_scope_request_and_single_use():
@@ -55,6 +55,22 @@ def test_tampered_scope_request_is_rejected():
     server = FakeFidoServer()
     challenge = generate_approval_challenge(store, scope_request(), server, object())
     tampered = {**scope_request(), "target": "other.example"}
+    assert not verify_approval(
+        store,
+        challenge["nonce_id"],
+        {"valid": True},
+        tampered,
+        server,
+        object(),
+    )
+
+
+def test_port_is_bound_to_scope_request():
+    store = InMemoryNonceStore()
+    server = FakeFidoServer()
+    request = scope_request()
+    challenge = generate_approval_challenge(store, request, server, object())
+    tampered = {**request, "port": 3001}
     assert not verify_approval(
         store,
         challenge["nonce_id"],

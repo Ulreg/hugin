@@ -34,6 +34,7 @@ If the database already exists, skip `createdb` and `db/schema.sql`, and apply m
 
 ```bash
 psql -d hugin -f db/migrations/001_customers.sql
+psql -d hugin -f db/migrations/002_scope_ports.sql
 ```
 
 ## Operator GUI (first version)
@@ -56,8 +57,9 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) with username `operator` (or
 
 ## Safety model
 
-- Only active, operator-approved scope entries are accepted.
-- A hostname must match an approved domain and every resolved IP must match an approved IP/CIDR.
+- Only active, operator-approved scope entries with an explicit destination port are accepted.
+- A hostname must match an approved domain and every resolved IP must match an approved IP/CIDR; the destination port must also match the approved socket.
+- Scope entries without a port are denied until reviewed and assigned a port.
 - Worker certificates are short-lived and signed by an internal CA.
 - WebAuthn approval challenges are bound to the exact scope request and are single-use.
 - Findings cannot become `confirmed` without verified evidence in the database.

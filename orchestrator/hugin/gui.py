@@ -57,7 +57,7 @@ ORDER BY f.created_at
 """
 
 ACTIVE_SCOPES_QUERY = """
-SELECT sid, pattern, scope_type, status
+SELECT sid, pattern, scope_type, port, status
 FROM scope_registry
 WHERE engagement_id = %s AND status = 'active'
 ORDER BY pattern
@@ -600,6 +600,7 @@ def plan_tasks_with_agent(
             engagement_id=engagement_id,
             pattern=row["pattern"],
             scope_type=row["scope_type"],
+            port=row.get("port"),
             status=row["status"],
         )
         for row in scope_rows
@@ -663,6 +664,7 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
             engagement_id=engagement_id,
             pattern=row["pattern"],
             scope_type=row["scope_type"],
+            port=row.get("port"),
             status=row["status"],
         )
         for row in scope_rows

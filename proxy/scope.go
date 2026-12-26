@@ -15,7 +15,22 @@ type ScopeEntry struct {
 	EngagementID string `json:"engagement_id"`
 	Pattern      string `json:"pattern"`
 	ScopeType    string `json:"scope_type"`
+	Port         int    `json:"port,omitempty"`
 	Status       string `json:"status"`
+}
+
+func portMatches(entry ScopeEntry, port int) bool {
+	return entry.Port == port
+}
+
+func entriesForPort(entries []ScopeEntry, port int) []ScopeEntry {
+	matching := make([]ScopeEntry, 0, len(entries))
+	for _, entry := range entries {
+		if portMatches(entry, port) {
+			matching = append(matching, entry)
+		}
+	}
+	return matching
 }
 
 type ScopeRegistry struct {
@@ -53,6 +68,9 @@ func (r *ScopeRegistry) activeForSIDs(sids []string) ([]ScopeEntry, error) {
 		entry, ok := r.entries[sid]
 		if !ok || entry.Status != activeStatus {
 			return nil, errors.New("scope is revoked, inactive, or unknown")
+		}
+		if entry.Port < 1 || entry.Port > 65535 {
+			return nil, errors.New("scope has invalid or missing port")
 		}
 		if engagementID == "" {
 			engagementID = entry.EngagementID
