@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from hugin import gui
 from hugin.orchestration import Task
 from hugin.reviews import SkillReviewStore
+from hugin.telemetry import InMemoryTelemetryStore
 
 
 @pytest.fixture
@@ -11,6 +12,8 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv("HUGIN_GUI_PASSWORD", "test-password")
     monkeypatch.setenv("HUGIN_GUI_USERNAME", "operator")
     monkeypatch.setenv("HUGIN_SKILLS_DIR", str(tmp_path))
+    telemetry = InMemoryTelemetryStore()
+    monkeypatch.setattr(gui, "telemetry_store", lambda: telemetry)
     skill_dir = tmp_path / "log-review"
     skill_dir.mkdir()
     (skill_dir / "SKILL.md").write_text(
@@ -29,6 +32,65 @@ Review reference.
     )
 
     def fake_fetch_all(query, params=()):
+        if query == gui.ACTIVITY_TASKS_QUERY:
+            return [
+                {
+                    "task_id": "task-1",
+                    "engagement_id": "engagement-1",
+                    "intent": "log review",
+                    "skill_name": "log-review",
+                    "skill_version": "1.0.0",
+                    "scope_sids": ["scope-1"],
+                    "event_type": "task_status",
+                    "status": "running",
+                    "worker_id": "worker-1",
+                    "detail": None,
+                    "created_at": "2026-01-01T00:00:00Z",
+                }
+            ]
+        if query == gui.ACTIVITY_EVENTS_QUERY:
+            return [
+                {
+                    "id": 1,
+                    "task_id": "task-1",
+                    "engagement_id": "engagement-1",
+                    "intent": "log review",
+                    "skill_name": "log-review",
+                    "skill_version": "1.0.0",
+                    "scope_sids": ["scope-1"],
+                    "event_type": "task_status",
+                    "status": "running",
+                    "worker_id": "worker-1",
+                    "detail": None,
+                    "created_at": "2026-01-01T00:00:00Z",
+                },
+                {
+                    "id": 2,
+                    "task_id": "task-1",
+                    "engagement_id": None,
+                    "intent": None,
+                    "skill_name": "log-review",
+                    "skill_version": None,
+                    "scope_sids": None,
+                    "event_type": "worker_heartbeat",
+                    "status": "running",
+                    "worker_id": "worker-1",
+                    "detail": None,
+                    "created_at": "2026-01-01T00:00:01Z",
+                },
+            ]
+        if query == gui.WORKER_HEARTBEATS_QUERY:
+            return [
+                {
+                    "worker_id": "worker-1",
+                    "skill_name": "log-review",
+                    "status": "running",
+                    "task_id": "task-1",
+                    "detail": None,
+                    "last_seen_at": "2026-01-01T00:00:01Z",
+                    "is_stale": False,
+                }
+            ]
         if query == gui.CUSTOMERS_QUERY:
             return [
                 {
@@ -204,6 +266,33 @@ def test_authentication_required(client):
     assert response.status_code == 401
 
 
+def test_worker_heartbeat(client, monkeypatch):
+    monkeypatch.setenv("HUGIN_WORKER_TOKEN", "worker-secret")
+    store = InMemoryTelemetryStore()
+    monkeypatch.setattr(gui, "telemetry_store", lambda: store)
+    response = client.post(
+        "/worker-api/heartbeats",
+        headers={"X-Hugin-Worker-Token": "worker-secret"},
+        json={
+            "worker_id": "worker-1",
+            "skill_name": "log-review",
+            "status": "running",
+            "detail": "processing",
+        },
+    )
+    assert response.status_code == 204
+    assert store.heartbeats["worker-1"]["status"] == "running"
+    assert store.heartbeats["worker-1"]["detail"] == "processing"
+
+
+def test_worker_heartbeat_requires_token(client):
+    response = client.post(
+        "/worker-api/heartbeats",
+        json={"worker_id": "worker-1", "skill_name": "log-review"},
+    )
+    assert response.status_code == 401
+
+
 def test_skills_page(client):
     response = client.get("/skills", auth=("operator", "test-password"))
     assert response.status_code == 200
@@ -286,6 +375,25 @@ def test_review_skill_json_updates_without_redirect(client, tmp_path):
         "reviewed_by": "operator",
     }
     assert SkillReviewStore(tmp_path / "review.json").status("log-review") == "approved"
+
+
+def test_activity_page(client):
+    response = client.get("/activity", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert "Workers" in response.text
+    assert "Tasks" in response.text
+    assert "Recent events" in response.text
+    assert "worker-1" in response.text
+    assert "running" in response.text
+
+
+def test_activity_api(client):
+    response = client.get("/api/activity", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["tasks"][0]["skill_name"] == "log-review"
+    assert payload["tasks"][0]["status"] == "running"
+    assert payload["workers"][0]["worker_id"] == "worker-1"
 
 
 def test_customers_page(client):

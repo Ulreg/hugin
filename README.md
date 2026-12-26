@@ -35,6 +35,7 @@ If the database already exists, skip `createdb` and `db/schema.sql`, and apply m
 ```bash
 psql -d hugin -f db/migrations/001_customers.sql
 psql -d hugin -f db/migrations/002_scope_ports.sql
+psql -d hugin -f db/migrations/003_agent_telemetry.sql
 ```
 
 ## Operator GUI (first version)
@@ -54,6 +55,12 @@ PYTHONPATH=orchestrator uvicorn hugin.gui:app --host 127.0.0.1 --port 8000
 ```
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000) with username `operator` (or `HUGIN_GUI_USERNAME`) and the chosen password. Keep the GUI on loopback; do not expose it publicly. Uploaded skills are written to `HUGIN_SKILLS_DIR`; use a persistent mounted directory for production.
+
+## Agent activity and worker telemetry
+
+Apply `db/migrations/003_agent_telemetry.sql` to an existing database. The authenticated **Activity** page shows persistent task status events, recent events, and worker heartbeats; `/api/activity` provides the same data as JSON. Worker rows older than 30 seconds are marked `stale`.
+
+Workers can report heartbeats to `POST /worker-api/heartbeats` with the `X-Hugin-Worker-Token` header matching `HUGIN_WORKER_TOKEN` and a JSON body containing `worker_id`, `skill_name`, `status` (`idle`, `running`, `error`, or `stopped`), and optional `task_id` and `detail`. The endpoint does not expose the token in logs or responses. Orchestrator task lifecycle events are persisted when `DATABASE_URL` is configured; GUI planning also records `ready` tasks through the configured telemetry store.
 
 ## Safety model
 

@@ -5,6 +5,11 @@ from pydantic import BaseModel, Field
 
 from .reviews import SkillReviewStore
 from .skills import SkillLibrary
+from .telemetry import (
+    HeartbeatStatus,
+    TelemetryStore,
+    default_telemetry_store,
+)
 
 
 class ApprovalRequired(RuntimeError):
@@ -36,9 +41,15 @@ class Worker(Protocol):
 
 
 class Orchestrator:
-    def __init__(self, skills: SkillLibrary, review_store: SkillReviewStore | None = None):
+    def __init__(
+        self,
+        skills: SkillLibrary,
+        review_store: SkillReviewStore | None = None,
+        telemetry: TelemetryStore | None = None,
+    ):
         self.skills = skills
         self.review_store = review_store or SkillReviewStore(skills.directory / "review.json")
+        self.telemetry = telemetry or default_telemetry_store()
         self.workers: dict[str, Worker] = {}
 
     def register_worker(self, skill_name: str, worker: Worker) -> None:
@@ -69,7 +80,7 @@ class Orchestrator:
             raise ApprovalRequired("no active approved scope for this engagement")
         if not self.review_store.is_approved(skill.name):
             raise ApprovalRequired(f"skill '{skill.name}' requires approval")
-        return Task(
+        task = Task(
             engagement_id=engagement_id,
             intent=intent,
             skill_name=skill.name,
@@ -78,6 +89,18 @@ class Orchestrator:
             scope_sids=[scope.sid for scope in scopes],
             status="ready",
         )
+        self.telemetry.record_task(task, task.status)
+        return task
+
+    def heartbeat(
+        self,
+        worker_id: str,
+        skill_name: str,
+        status: HeartbeatStatus = "idle",
+        task_id: str | None = None,
+        detail: str | None = None,
+    ) -> None:
+        self.telemetry.record_heartbeat(worker_id, skill_name, status, task_id, detail)
 
     def dispatch(self, task: Task) -> dict:
         if not self.review_store.is_approved(task.skill_name):
@@ -87,11 +110,26 @@ class Orchestrator:
             raise KeyError(f"no worker registered for skill: {task.skill_name}")
         if task.status != "ready":
             raise RuntimeError(f"task is not ready: {task.status}")
+        worker_id = getattr(worker, "worker_id", None) or task.skill_name
         task.status = "running"
+        self.telemetry.record_task(task, task.status, worker_id=worker_id)
+        self.telemetry.record_heartbeat(
+            worker_id, task.skill_name, "running", task.id
+        )
         try:
             result = worker.execute(task)
-        except Exception:
+        except Exception as exc:
             task.status = "failed"
+            self.telemetry.record_task(
+                task, task.status, worker_id=worker_id, error=str(exc)
+            )
+            self.telemetry.record_heartbeat(
+                worker_id, task.skill_name, "error", task.id, str(exc)
+            )
             raise
         task.status = "completed"
+        self.telemetry.record_task(task, task.status, worker_id=worker_id)
+        self.telemetry.record_heartbeat(
+            worker_id, task.skill_name, "idle", task.id
+        )
         return result

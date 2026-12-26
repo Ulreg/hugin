@@ -10,7 +10,7 @@ Der er ikke udført scanning eller test mod eksterne kundedomæner som en del af
 
 ## Status på `main`
 
-Ved denne opdatering var `origin/main` på merge-commit `e42a754` (PR #16 er merged). Scope-workflow og GUI-oprettelse af engagements er implementeret; Skills-siden får nu in-place review og scrollbart SKILL.md-vindue, mens levende agent-aktivitet og den lokale proxytest stadig afventer.
+Ved denne opdatering var `origin/main` på merge-commit `dcc17ab` (PR #17 er merged). Skills-UI er forbedret, og persistent agent-aktivitet/worker-telemetri tilføjes med denne ændring; den lokale proxytest og fuld worker-deployment afventer stadig.
 
 - [PR #1](https://github.com/Ulreg/hugin/pull/1): initielt framework med database, proxy, orchestrator, skills, tests og dokumentation. Merged.
 - [PR #2](https://github.com/Ulreg/hugin/pull/2): Tier 3 prefilter integreret i error classification. Merged.
@@ -28,6 +28,7 @@ Ved denne opdatering var `origin/main` på merge-commit `e42a754` (PR #16 er mer
 - [PR #14](https://github.com/Ulreg/hugin/pull/14): præcis port-/socket-kontrol for scopes. Merged.
 - [PR #15](https://github.com/Ulreg/hugin/pull/15): oprettelse af engagements i GUI'en. Merged.
 - [PR #16](https://github.com/Ulreg/hugin/pull/16): scope-anmodning og operator-godkendelse i GUI'en. Merged.
+- [PR #17](https://github.com/Ulreg/hugin/pull/17): forbedret skill-review og Markdown-visning. Merged.
 
 ## Arkitektur
 
@@ -43,6 +44,8 @@ Ved denne opdatering var `origin/main` på merge-commit `e42a754` (PR #16 er mer
 - `findings`
 - `evidence`
 - `raw_logs`
+- `activity_events` til append-only task-/worker-aktivitet
+- `worker_heartbeats` til aktuelle worker-status og heartbeat-tidspunkt
 - `coverage_items`
 
 Viewet `engagement_coverage` beregner coverage pr. engagement og kategori. Deferred constraint triggers forhindrer, at en finding bliver `confirmed` uden verificeret evidens bundet til samme scope.
@@ -78,6 +81,7 @@ Python-pakke `hugin` med:
 - `approvals.py`: WebAuthn-challenges og nonce-store
 - `reviews.py`: persistent skill-review-store
 - `orchestration.py`: task planning, scope-krav og worker-dispatch
+- `telemetry.py`: persistent task-events, worker-heartbeats og telemetri-stores
 - `planning.py`: planning agent, som vælger højest tre approved skills
 - `gui.py`: lokal FastAPI operator-GUI
 
@@ -97,6 +101,7 @@ Den lokale GUI har Basic Auth og understøtter:
 - Oprettelse og visning af customers
 - Oprettelse og visning af engagements samt visning af findings og coverage
 - Oprettelse af scope-anmodninger samt Approve/Deny bundet til den præcise pending-række
+- Activity-side med persistent task-status, events og worker-heartbeats samt JSON-endpoint
 - Skill-upload, visning af valideringsfejl og review-beslutninger
 - In-place skill-review uden side-hop samt scrollbart SKILL.md-vindue pr. skill
 - LLM-test mod lokal Ollama
@@ -122,9 +127,9 @@ PR #9 ændrer filudvælgelsen til kun at indlæse `SKILL.md` og er merged uden a
 
 ## Verificeret status
 
-På Skill-GUI-branchen er følgende kontroller kørt:
+På agent-telemetri-branchen er følgende kontroller kørt:
 
-- `cd orchestrator && PYTHONPATH=. pytest -q`: **64 passed**
+- `cd orchestrator && PYTHONPATH=. pytest -q`: **70 passed**
 - `cd proxy && go test ./...`: bestået
 - `cd proxy && go vet ./...`: bestået
 
@@ -167,6 +172,7 @@ Scope-anmodning/godkendelse og worker-opsætning for Juice Shop afventer lokal g
 - Kun aktive, operator-godkendte scope entries accepteres af proxyen.
 - En hostname kræver både godkendt domæne og godkendt IP/CIDR for alle resolverede IP-adresser.
 - Worker-certifikater binder task til scope-SIDs via `scope://` URI SANs og er kortlivede.
+- Agent-aktivitet gemmes som append-only events; worker-heartbeats opdaterer aktuel status og markeres stale efter 30 sekunder.
 - GUI-scope-beslutninger bruger Basic Auth og eksplicit bekræftelse af den præcise pending-række.
 - De separate WebAuthn-challenges binder til canonicaliseret scope-request og er single-use.
 - Skills kræver review; upload alene aktiverer ikke en skill.
@@ -182,7 +188,7 @@ Scope-anmodning/godkendelse og worker-opsætning for Juice Shop afventer lokal g
 4. **Findings/evidence er ikke integreret fuldt med worker flows.** Databasebeskyttelsen findes, men worker-indsamling og verifikation skal forbindes.
 5. **`DuplicateTriage.matched_finding_id`:** en lokal model udelod feltet ved `duplicate` og udløste `ValidationError`. Håndteringen skal afklares, eksempelvis som `ambiguous` eller en kontrolleret fallback.
 6. **WebAuthn med hardware security key er ikke testet.** Unit tests bruger fake server.
-7. **Levende agent-aktivitet kan ikke følges.** GUI'en viser planlagte tasks og deres skill/status, men der er ikke persistent worker-aktivitet, heartbeat eller live running/completed-status.
+7. **Activity opdateres ved refresh.** Persistent task-/worker-status findes, men der er ikke push/websocket eller automatisk polling i GUI'en endnu.
 8. **Rapporten er en skabelon/preview.** Impact, remediation og company solutions udfyldes manuelt; der er ikke en fuld automatisk rapportpipeline.
 9. **Der mangler samlet deployment og CI.** Der findes ikke docker-compose, ét startscript eller GitHub Actions-workflow endnu.
 10. **Firefox kan ikke bruges direkte med mTLS-proxyen.** Brug `curl` med proxy- og certifikatflags til lokale tests.
@@ -195,7 +201,7 @@ Scope-anmodning/godkendelse og worker-opsætning for Juice Shop afventer lokal g
 4. Tilføj relation mellem customer og engagement samt GUI-styring af worker-udførelse.
 5. Implementér worker-udførelse og netværksisolering for task-containere.
 6. Integrér findings/evidence med worker flows og afklar håndteringen af `DuplicateTriage`.
-7. Tilføj persistent agent-aktivitet/worker-status, CI, docker-compose/startscript og hardware WebAuthn-test.
+7. Tilføj auto-refresh/websocket for Activity, CI, docker-compose/startscript og hardware WebAuthn-test.
 
 ## Nyttige kommandoer
 
@@ -213,6 +219,7 @@ Ved en eksisterende database skal `createdb` og hele `db/schema.sql` ikke køres
 ```bash
 psql -d hugin -f db/migrations/001_customers.sql
 psql -d hugin -f db/migrations/002_scope_ports.sql
+psql -d hugin -f db/migrations/003_agent_telemetry.sql
 ```
 
 Ved en helt ny database kan quickstart-trinnene i `README.md` bruges.

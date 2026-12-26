@@ -27,6 +27,7 @@ from .orchestration import ApprovalRequired, Orchestrator, ScopeEntry
 from .planning import PlanningAgent
 from .reviews import SkillReviewStore
 from .skills import SkillLibrary, parse_skill
+from .telemetry import HeartbeatRequest, PostgresTelemetryStore, TelemetryStore
 
 DASHBOARD_QUERY = """
 SELECT
@@ -80,6 +81,36 @@ SELECT s.sid, s.engagement_id, e.name AS engagement_name,
 FROM scope_registry s
 JOIN engagements e ON e.id = s.engagement_id
 ORDER BY s.created_at DESC
+"""
+
+ACTIVITY_EVENTS_QUERY = """
+SELECT id, task_id, engagement_id, intent, skill_name, skill_version,
+       scope_sids, event_type, status, worker_id, detail, created_at
+FROM activity_events
+ORDER BY created_at DESC
+LIMIT 200
+"""
+
+ACTIVITY_TASKS_QUERY = """
+SELECT task_id, engagement_id, intent, skill_name, skill_version,
+       scope_sids, event_type, status, worker_id, detail, created_at
+FROM (
+    SELECT DISTINCT ON (task_id)
+           task_id, engagement_id, intent, skill_name, skill_version,
+           scope_sids, event_type, status, worker_id, detail, created_at
+    FROM activity_events
+    WHERE event_type = 'task_status' AND task_id IS NOT NULL
+    ORDER BY task_id, created_at DESC
+) latest_tasks
+ORDER BY created_at DESC
+LIMIT 100
+"""
+
+WORKER_HEARTBEATS_QUERY = """
+SELECT worker_id, skill_name, status, task_id, detail, last_seen_at,
+       (last_seen_at < NOW() - INTERVAL '30 seconds') AS is_stale
+FROM worker_heartbeats
+ORDER BY last_seen_at DESC
 """
 
 CUSTOMERS_QUERY = """
@@ -151,6 +182,7 @@ TEMPLATES = {
     <a href="/customers">Customers</a>
     <a href="/engagements">Engagements</a>
     <a href="/scopes">Scopes</a>
+    <a href="/activity">Activity</a>
     <a href="/findings">Findings</a>
     <a href="/coverage">Coverage</a>
     <a href="/reports">Reports</a>
@@ -431,6 +463,67 @@ document.querySelectorAll("[data-skill-review-form]").forEach((form) => {
 </script>
 {% endblock %}
 """,
+    "activity.html": """{% extends "base.html" %}
+{% block content %}
+<h2>Workers</h2>
+<table>
+  <thead><tr><th>Worker</th><th>Skill</th><th>Status</th><th>Task</th><th>Last heartbeat</th><th>Detail</th></tr></thead>
+  <tbody>
+  {% for row in workers %}
+    <tr>
+      <td>{{ row.worker_id }}</td>
+      <td>{{ row.skill_name }}</td>
+      <td>{% if row.is_stale %}stale{% else %}{{ row.status }}{% endif %}</td>
+      <td>{{ row.task_id or "—" }}</td>
+      <td>{{ row.last_seen_at }}</td>
+      <td>{{ row.detail or "—" }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6">No worker heartbeats.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<h2>Tasks</h2>
+<table>
+  <thead><tr><th>Task</th><th>Engagement</th><th>Intent</th><th>Skill</th><th>Status</th><th>Worker</th><th>Updated</th></tr></thead>
+  <tbody>
+  {% for row in tasks %}
+    <tr>
+      <td>{{ row.task_id }}</td>
+      <td>{{ row.engagement_id }}</td>
+      <td>{{ row.intent }}</td>
+      <td>{{ row.skill_name }}</td>
+      <td>{{ row.status }}</td>
+      <td>{{ row.worker_id or "—" }}</td>
+      <td>{{ row.created_at }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7">No tasks recorded.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<h2>Recent events</h2>
+<table>
+  <thead><tr><th>Time</th><th>Event</th><th>Task</th><th>Worker</th><th>Skill</th><th>Status</th><th>Detail</th></tr></thead>
+  <tbody>
+  {% for row in events %}
+    <tr>
+      <td>{{ row.created_at }}</td>
+      <td>{{ row.event_type }}</td>
+      <td>{{ row.task_id or "—" }}</td>
+      <td>{{ row.worker_id or "—" }}</td>
+      <td>{{ row.skill_name or "—" }}</td>
+      <td>{{ row.status }}</td>
+      <td>{{ row.detail or "—" }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7">No activity events.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p>Persistent statuses are loaded from PostgreSQL. Worker heartbeats older than 30 seconds are marked stale. <a href="/activity">Refresh</a>.</p>
+{% endblock %}
+""",
     "report.html": """{% extends "base.html" %}
 {% block content %}
 <h2>Report preview</h2>
@@ -627,13 +720,55 @@ def authenticate(credentials: HTTPBasicCredentials = Depends(security)) -> str:
     return credentials.username
 
 
+def telemetry_store() -> TelemetryStore:
+    return PostgresTelemetryStore()
+
+
 app = FastAPI(title="Hugin Operator GUI", dependencies=[Depends(authenticate)])
+worker_app = FastAPI(title="Hugin Worker Telemetry")
+
+
+@worker_app.post("/heartbeats", status_code=204)
+def worker_heartbeat(payload: HeartbeatRequest, request: Request) -> Response:
+    expected_token = os.environ.get("HUGIN_WORKER_TOKEN")
+    supplied_token = request.headers.get("x-hugin-worker-token", "")
+    if not expected_token or not secrets.compare_digest(supplied_token, expected_token):
+        raise HTTPException(status_code=401, detail="Invalid worker token")
+    telemetry_store().record_heartbeat(
+        payload.worker_id,
+        payload.skill_name,
+        payload.status,
+        str(payload.task_id) if payload.task_id else None,
+        payload.detail,
+    )
+    return Response(status_code=204)
+
+
+app.mount("/worker-api", worker_app)
 
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard() -> HTMLResponse:
     counts = fetch_all(DASHBOARD_QUERY)[0]
     return render("dashboard.html", title="Dashboard", counts=counts)
+
+
+def activity_data() -> dict:
+    return {
+        "tasks": fetch_all(ACTIVITY_TASKS_QUERY),
+        "workers": fetch_all(WORKER_HEARTBEATS_QUERY),
+        "events": fetch_all(ACTIVITY_EVENTS_QUERY),
+    }
+
+
+@app.get("/activity", response_class=HTMLResponse)
+def activity_page() -> HTMLResponse:
+    return render("activity.html", title="Activity", **activity_data())
+
+
+@app.get("/api/activity")
+def activity_api() -> dict:
+    return activity_data()
 
 
 @app.get("/customers", response_class=HTMLResponse)
@@ -913,7 +1048,11 @@ def plan_tasks_with_agent(
     ]
     client = OllamaClient()
     try:
-        agent = PlanningAgent(Orchestrator(library), client, planner_config())
+        agent = PlanningAgent(
+            Orchestrator(library, telemetry=telemetry_store()),
+            client,
+            planner_config(),
+        )
         tasks = agent.plan(intent, engagement_id, scopes, max_workers=max_workers)
     except (ApprovalRequired, ValueError, KeyError, httpx.HTTPError) as exc:
         return render(
@@ -976,7 +1115,7 @@ def plan_task(engagement_id: str, intent: str, skill_name: str = "") -> HTMLResp
         for row in scope_rows
     ]
     try:
-        task = Orchestrator(library).plan_task(
+        task = Orchestrator(library, telemetry=telemetry_store()).plan_task(
             intent=intent,
             engagement_id=engagement_id,
             active_scopes=scopes,
