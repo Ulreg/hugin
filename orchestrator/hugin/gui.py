@@ -6,8 +6,17 @@ from pathlib import Path
 
 import httpx
 import psycopg
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from jinja2 import DictLoader, Environment
 from psycopg.rows import dict_row
@@ -131,6 +140,7 @@ TEMPLATES = {
     .error { color: #b00020; }
     .success { color: #006400; }
     pre { background: #f4f4f4; padding: 1rem; overflow: auto; }
+    .markdown-viewer { max-height: 20rem; overflow: auto; white-space: pre-wrap; }
     label { display: block; margin: .7rem 0; }
     input, select, textarea { display: block; margin-top: .25rem; min-width: 280px; }
   </style>
@@ -353,17 +363,23 @@ TEMPLATES = {
 {% endif %}
 <h2>Skills</h2>
 <table>
-  <thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Triggers</th><th>Review</th><th>Actions</th></tr></thead>
+  <thead><tr><th>Name</th><th>Version</th><th>Description</th><th>Triggers</th><th>Review</th><th>Markdown</th><th>Actions</th></tr></thead>
   <tbody>
   {% for skill in skills %}
-    <tr>
+    <tr id="skill-{{ skill.name }}">
       <td>{{ skill.name }}</td>
       <td>{{ skill.version }}</td>
       <td>{{ skill.description }}</td>
       <td>{{ skill.triggers | join(', ') }}</td>
-      <td>{{ reviews.get(skill.name, 'review') }}</td>
+      <td data-review-cell>{{ reviews.get(skill.name, 'review') }}</td>
       <td>
-        <form method="post" action="/skills/{{ skill.name }}/review">
+        <details>
+          <summary>View Markdown</summary>
+          <pre class="markdown-viewer">{{ skill_files.get(skill.name, skill.content) }}</pre>
+        </details>
+      </td>
+      <td>
+        <form method="post" action="/skills/{{ skill.name }}/review" data-skill-review-form>
           <select name="status">
             <option value="review">Review</option>
             <option value="approved">Approve</option>
@@ -371,12 +387,48 @@ TEMPLATES = {
           </select>
           <button type="submit">Save</button>
         </form>
+        <span class="success" data-review-confirmation role="status" aria-live="polite"></span>
+        <span class="error" data-review-error role="alert"></span>
       </td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
 <p>Skills are references. Execution requires a registered worker and ScopeSentry.</p>
+<script>
+document.querySelectorAll("[data-skill-review-form]").forEach((form) => {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const row = form.closest("tr");
+    const confirmation = row.querySelector("[data-review-confirmation]");
+    const errorBox = row.querySelector("[data-review-error]");
+    const button = form.querySelector("button[type='submit']");
+    confirmation.textContent = "";
+    errorBox.textContent = "";
+    button.disabled = true;
+    try {
+      const response = await fetch(form.action, {
+        method: "POST",
+        body: new FormData(form),
+        headers: {"Accept": "application/json"},
+        credentials: "same-origin"
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        errorBox.textContent = payload.error || "Review update failed.";
+        return;
+      }
+      row.querySelector("[data-review-cell]").textContent = payload.status;
+      form.querySelector("select[name='status']").value = payload.status;
+      confirmation.textContent = `Review updated: ${payload.skill} (${payload.status})`;
+    } catch (error) {
+      errorBox.textContent = "Review update failed.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+});
+</script>
 {% endblock %}
 """,
     "report.html": """{% extends "base.html" %}
@@ -540,11 +592,19 @@ def build_report(rows: list[dict]) -> str:
 def render_skills(status_code: int = 200, **context) -> HTMLResponse:
     library = SkillLibrary(skills_directory())
     store = review_store()
+    skills = library.all()
+    skill_files = {}
+    for skill in skills:
+        try:
+            skill_files[skill.name] = skill.path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            skill_files[skill.name] = skill.content
     return render(
         "skills.html",
         title="Skills",
-        skills=library.all(),
-        reviews={skill.name: store.status(skill.name) for skill in library.all()},
+        skills=skills,
+        skill_files=skill_files,
+        reviews={skill.name: store.status(skill.name) for skill in skills},
         errors=library.errors,
         status_code=status_code,
         **context,
@@ -796,16 +856,30 @@ def llm_test(model: str = Form(...), prompt: str = Form(...)) -> HTMLResponse:
 @app.post("/skills/{skill_name}/review", response_class=HTMLResponse)
 def review_skill(
     skill_name: str,
+    request: Request,
     status: str = Form(...),
     user: str = Depends(authenticate),
-) -> HTMLResponse:
+) -> Response:
+    wants_json = "application/json" in request.headers.get("accept", "")
     if SkillLibrary(skills_directory()).get(skill_name) is None:
+        if wants_json:
+            return JSONResponse(
+                {"error": f"Unknown skill '{skill_name}'."}, status_code=404
+            )
         return render_skills(error=f"Unknown skill '{skill_name}'.", status_code=404)
     try:
         review_store().set_status(skill_name, status, approved_by=user)
     except ValueError as exc:
+        if wants_json:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         return render_skills(error=str(exc), status_code=400)
-    return RedirectResponse(url=f"/skills?reviewed={skill_name}", status_code=303)
+    if wants_json:
+        return JSONResponse(
+            {"skill": skill_name, "status": status, "reviewed_by": user}
+        )
+    return RedirectResponse(
+        url=f"/skills?reviewed={skill_name}#skill-{skill_name}", status_code=303
+    )
 
 
 @app.get("/tasks/plan-multi", response_class=HTMLResponse)
