@@ -11,11 +11,11 @@ Hugin is a local-first orchestration and safety framework. The repository curren
 
 ## Approval flow
 
-A scope starts as `requested` or `pending_approval`. An operator decision moves it to `active` or `denied`. Revocation moves an active scope to `revoked`. The proxy only accepts `active` entries and fails closed on unknown, inactive, malformed, or mixed-engagement certificates.
+A scope starts as `requested` or `pending_approval`. An operator decision moves it to `active` or `denied`. Revocation moves an active scope to `revoked`. The proxy only accepts `active` entries with an explicit destination port and fails closed on unknown or inactive scopes, malformed certificates, portless scopes, and mixed-engagement certificates. The port is included in the canonical WebAuthn scope request so approval cannot be transferred to a different socket.
 
 ## Network enforcement
 
-Task containers must not have a direct route to external networks. All egress must pass through the ScopeSentry proxy. The proxy resolves DNS itself, requires an active domain match for hostnames, and requires every resolved IP to match an active IP or CIDR entry before dialing.
+Task containers must not have a direct route to external networks. All egress must pass through the ScopeSentry proxy. The proxy resolves DNS itself, requires an active domain match for hostnames, requires every resolved IP to match an active IP or CIDR entry before dialing, and requires the destination port to match the approved scope entry. Audit events include the requested `target_port`.
 
 ## Findings and evidence
 

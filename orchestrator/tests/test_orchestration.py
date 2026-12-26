@@ -33,6 +33,7 @@ def active_scope():
         engagement_id="engagement-1",
         pattern="example.com",
         scope_type="domain",
+        port=443,
         status="active",
     )
 

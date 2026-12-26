@@ -4,6 +4,7 @@
     "engagement_id": "22222222-2222-2222-2222-222222222222",
     "pattern": "*.example.com",
     "scope_type": "domain",
+    "port": 443,
     "status": "active"
   },
   {
@@ -11,6 +12,7 @@
     "engagement_id": "22222222-2222-2222-2222-222222222222",
     "pattern": "203.0.113.0/24",
     "scope_type": "cidr",
+    "port": 443,
     "status": "active"
   }
 ]

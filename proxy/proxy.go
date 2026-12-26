@@ -25,6 +25,7 @@ func (SystemResolver) LookupIP(ctx context.Context, host string) ([]net.IP, erro
 type Decision struct {
 	Allowed     bool
 	Host        string
+	Port        int
 	IPs         []string
 	DialIP      string
 	MatchedSIDs []string
@@ -36,9 +37,13 @@ type Authorizer struct {
 	Resolver IPResolver
 }
 
-func (a *Authorizer) Authorize(ctx context.Context, cert *x509.Certificate, targetHost string) Decision {
+func (a *Authorizer) Authorize(ctx context.Context, cert *x509.Certificate, targetHost string, port int) Decision {
 	host := normalizeHost(targetHost)
-	decision := Decision{Host: host}
+	decision := Decision{Host: host, Port: port}
+	if port < 1 || port > 65535 {
+		decision.Reason = "invalid target port"
+		return decision
+	}
 
 	sids, err := scopeSIDsFromCert(cert)
 	if err != nil {
@@ -48,6 +53,11 @@ func (a *Authorizer) Authorize(ctx context.Context, cert *x509.Certificate, targ
 	entries, err := a.Registry.activeForSIDs(sids)
 	if err != nil {
 		decision.Reason = err.Error()
+		return decision
+	}
+	entries = entriesForPort(entries, port)
+	if len(entries) == 0 {
+		decision.Reason = "target port is not covered by an active scope"
 		return decision
 	}
 
@@ -160,6 +170,7 @@ func (p *Proxy) auditRequest(req *http.Request, cert *x509.Certificate, decision
 	event := AuditEvent{
 		Action:     "EGRESS_DECISION",
 		TargetHost: decision.Host,
+		TargetPort: decision.Port,
 		Decision:   "DENIED",
 		Reason:     decision.Reason,
 	}
@@ -192,7 +203,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, req *http.Request) {
 	}
 
 	cert := p.peerCertificate(req)
-	decision := p.Authorizer.Authorize(req.Context(), cert, host)
+	decision := p.Authorizer.Authorize(req.Context(), cert, host, port)
 	p.auditRequest(req, cert, decision)
 	if !decision.Allowed {
 		http.Error(w, "scope denied", http.StatusForbidden)
@@ -202,7 +213,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, req *http.Request) {
 	upstream, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(
 		req.Context(),
 		"tcp",
-		net.JoinHostPort(decision.DialIP, portText),
+		net.JoinHostPort(decision.DialIP, strconv.Itoa(port)),
 	)
 	if err != nil {
 		http.Error(w, "upstream connection failed", http.StatusBadGateway)
@@ -244,22 +255,28 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	portText := req.URL.Port()
+	if portText == "" {
+		portText = "80"
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 {
+		http.Error(w, "invalid port", http.StatusBadRequest)
+		return
+	}
+
 	cert := p.peerCertificate(req)
-	decision := p.Authorizer.Authorize(req.Context(), cert, req.URL.Hostname())
+	decision := p.Authorizer.Authorize(req.Context(), cert, req.URL.Hostname(), port)
 	p.auditRequest(req, cert, decision)
 	if !decision.Allowed {
 		http.Error(w, "scope denied", http.StatusForbidden)
 		return
 	}
 
-	port := req.URL.Port()
-	if port == "" {
-		port = "80"
-	}
 	outReq := req.Clone(req.Context())
 	outReq.RequestURI = ""
 	outReq.URL.Scheme = "http"
-	outReq.URL.Host = net.JoinHostPort(decision.DialIP, port)
+	outReq.URL.Host = net.JoinHostPort(decision.DialIP, strconv.Itoa(port))
 	outReq.Host = req.URL.Host
 	outReq.Header.Del("Proxy-Authorization")
 	outReq.Header.Del("Proxy-Connection")

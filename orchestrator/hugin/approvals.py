@@ -112,6 +112,8 @@ def make_fido_server(rp_id: str) -> Fido2Server:
 
 def canonical_scope_request(scope_request: dict) -> str:
     selected = {key: scope_request[key] for key in ("sid", "target", "reason")}
+    if "port" in scope_request:
+        selected["port"] = scope_request["port"]
     return json.dumps(selected, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 

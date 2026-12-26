@@ -10,7 +10,7 @@ Der er ikke udført scanning eller test mod eksterne kundedomæner som en del af
 
 ## Status på `main`
 
-Ved denne opdatering var `origin/main` på merge-commit `be81180` (PR #12). PR #9 er stadig åben og har merge-konflikter.
+Ved denne opdatering var `origin/main` på merge-commit `c3c9c55` (PR #9 og PR #13 er merged). Port-/socket-kontrol er implementeret; de lokale Juice Shop-handlinger kræver migration og operatorens kørsel.
 
 - [PR #1](https://github.com/Ulreg/hugin/pull/1): initielt framework med database, proxy, orchestrator, skills, tests og dokumentation. Merged.
 - [PR #2](https://github.com/Ulreg/hugin/pull/2): Tier 3 prefilter integreret i error classification. Merged.
@@ -20,10 +20,11 @@ Ved denne opdatering var `origin/main` på merge-commit `be81180` (PR #12). PR #
 - [PR #6](https://github.com/Ulreg/hugin/pull/6): lokal operator-web-GUI. Merged.
 - [PR #7](https://github.com/Ulreg/hugin/pull/7): skill-upload i GUI'en. Merged.
 - [PR #8](https://github.com/Ulreg/hugin/pull/8): ugyldige skill-filer håndteres som synlige fejl. Merged.
-- [PR #9](https://github.com/Ulreg/hugin/pull/9): indlæs kun `SKILL.md`-filer. Åben med merge-konflikter.
+- [PR #9](https://github.com/Ulreg/hugin/pull/9): indlæs kun `SKILL.md`-filer. Merged.
 - [PR #10](https://github.com/Ulreg/hugin/pull/10): LLM-testside i GUI'en. Merged.
 - [PR #11](https://github.com/Ulreg/hugin/pull/11): review- og godkendelsesgate for skills. Merged.
 - [PR #12](https://github.com/Ulreg/hugin/pull/12): customer-workflow, planning agent og sikker rapportskabelon. Merged.
+- [PR #13](https://github.com/Ulreg/hugin/pull/13): opdateret projekt-handover. Merged.
 
 ## Arkitektur
 
@@ -43,7 +44,7 @@ Ved denne opdatering var `origin/main` på merge-commit `be81180` (PR #12). PR #
 
 Viewet `engagement_coverage` beregner coverage pr. engagement og kategori. Deferred constraint triggers forhindrer, at en finding bliver `confirmed` uden verificeret evidens bundet til samme scope.
 
-`db/migrations/001_customers.sql` tilføjer `customers`-tabellen til en eksisterende database.
+`db/migrations/001_customers.sql` tilføjer `customers`-tabellen til en eksisterende database. `db/migrations/002_scope_ports.sql` tilføjer `scope_registry.port` og `audit_logs.target_port`.
 
 Vigtig begrænsning: `customers` er ikke kædet til `engagements` med en foreign key endnu. Customer-oprettelse er derfor metadata og opretter ikke automatisk et engagement eller et aktivt scope.
 
@@ -54,14 +55,14 @@ Go-baseret ScopeSentry forward proxy med:
 - mTLS med CA-verificerede klientcertifikater
 - scope-URI SANs i worker-certifikater
 - DNS-resolution i proxyen
-- domæne- og IP/CIDR-kontrol
+- domæne-, IP/CIDR- og destinationport-kontrol (socket)
 - HTTP- og CONNECT-håndtering
-- JSONL-audit af tilladte og afviste forbindelser
+- JSONL-audit af tilladte og afviste forbindelser med `target_port`
 - Standard lytteadresse: `127.0.0.1:8443`
 
 Proxyen er fail-closed ved ukendte, inactive eller revoked scopes, manglende certifikater og scopes fra forskellige engagements.
 
-Proxyen kontrollerer i øjeblikket host/IP, men ikke destinationport. `scope_registry` har heller ikke et port-felt. Et aktivt scope for hele `127.0.0.1` må derfor ikke bruges som erstatning for en præcis godkendelse af eksempelvis `127.0.0.1:3001`.
+Proxyen kræver en eksplicit destinationport og afviser scopes uden port eller med en anden port. Derfor kan et scope for `127.0.0.1` kun bruges til den godkendte socket, eksempelvis `127.0.0.1:3001`. Ældre database-rækker uden port skal reviewed og tildeles en port, før de kan bruges.
 
 ### `orchestrator/`
 
@@ -105,7 +106,7 @@ Markdown-skills med YAML frontmatter loads runtime uden rebuild. Review-status g
 
 Kun approved skills må vælges af planning/task-flowet, og dispatch kontrollerer godkendelsen igen. Ugyldige filer vises som fejl og blokerer ikke hele biblioteket.
 
-PR #9 ændrer filudvælgelsen til kun at indlæse `SKILL.md`. Konflikten skal løses uden at omgå review-gaten eller aktivere uploadede skills automatisk.
+PR #9 ændrer filudvælgelsen til kun at indlæse `SKILL.md` og er merged uden at omgå review-gaten eller aktivere uploadede skills automatisk.
 
 ### `docs/` og `examples/`
 
@@ -116,15 +117,15 @@ PR #9 ændrer filudvælgelsen til kun at indlæse `SKILL.md`. Konflikten skal l�
 
 ## Verificeret status
 
-På den nyeste `main` er følgende kontroller kørt:
+På portkontrol-branchen er følgende kontroller kørt:
 
-- `cd orchestrator && PYTHONPATH=. pytest -q`: **50 passed**
+- `cd orchestrator && PYTHONPATH=. pytest -q`: **51 passed**
 - `cd proxy && go test ./...`: bestået
 - `cd proxy && go vet ./...`: bestået
 
 Tidligere lokale verifikationer:
 
-- SQL-schema og migration er parsert med `pglast`.
+- `db/schema.sql` og `db/migrations/002_scope_ports.sql` er parsert med `pglast`.
 - `confirmed` uden evidens afvises af databasen.
 - `confirmed` med verificeret evidens bundet til samme scope accepteres.
 - `engagement_coverage` beregner korrekte tal og procent.
@@ -169,25 +170,23 @@ Der er endnu ikke oprettet et tilsvarende engagement/scope for Juice Shop, og de
 
 ## Kendte begrænsninger og åbne punkter
 
-1. **Portkontrol mangler.** Scope-modellen og proxyen understøtter ikke destinationport endnu. Dette er en blokering for en sikker, præcis Juice Shop-test på `127.0.0.1:3001`, især fordi Semaphore/Ansible bruger `127.0.0.1:3000`.
-2. **GUI-workflow er ufuldstændigt.** Der mangler oprettelse af engagements, scope-anmodninger/godkendelse og styring af worker-udførelse. Customers er ikke kædet til engagements.
-3. **PR #9 har merge-konflikter.** Filfilteret for skills skal afklares mod den nyeste `main` uden at svække review-gaten.
-4. **Task-udførelse er ikke end-to-end.** Der er orchestration og planning, men ingen fuld deployment med registrerede workers, task-containere og ScopeSentry-routing.
-5. **Netværksisolering er ikke implementeret.** Namespacing/iptables-kravene er dokumenteret, men ikke udrullet og testet som deployment.
-6. **Findings/evidence er ikke integreret fuldt med worker flows.** Databasebeskyttelsen findes, men worker-indsamling og verifikation skal forbindes.
-7. **`DuplicateTriage.matched_finding_id`:** en lokal model udelod feltet ved `duplicate` og udløste `ValidationError`. Håndteringen skal afklares, eksempelvis som `ambiguous` eller en kontrolleret fallback.
-8. **WebAuthn med hardware security key er ikke testet.** Unit tests bruger fake server.
-9. **Skill Markdown-viewer mangler.** GUI'en viser metadata og review, men ikke en læsevisning af skill-indholdet.
-10. **Rapporten er en skabelon/preview.** Impact, remediation og company solutions udfyldes manuelt; der er ikke en fuld automatisk rapportpipeline.
-11. **Der mangler samlet deployment og CI.** Der findes ikke docker-compose, ét startscript eller GitHub Actions-workflow endnu.
-12. **Firefox kan ikke bruges direkte med mTLS-proxyen.** Brug `curl` med proxy- og certifikatflags til lokale tests.
+1. **GUI-workflow er ufuldstændigt.** Der mangler oprettelse af engagements, scope-anmodninger/godkendelse og styring af worker-udførelse. Customers er ikke kædet til engagements.
+2. **Task-udførelse er ikke end-to-end.** Der er orchestration og planning, men ingen fuld deployment med registrerede workers, task-containere og ScopeSentry-routing.
+3. **Netværksisolering er ikke implementeret.** Namespacing/iptables-kravene er dokumenteret, men ikke udrullet og testet som deployment.
+4. **Findings/evidence er ikke integreret fuldt med worker flows.** Databasebeskyttelsen findes, men worker-indsamling og verifikation skal forbindes.
+5. **`DuplicateTriage.matched_finding_id`:** en lokal model udelod feltet ved `duplicate` og udløste `ValidationError`. Håndteringen skal afklares, eksempelvis som `ambiguous` eller en kontrolleret fallback.
+6. **WebAuthn med hardware security key er ikke testet.** Unit tests bruger fake server.
+7. **Skill Markdown-viewer mangler.** GUI'en viser metadata og review, men ikke en læsevisning af skill-indholdet.
+8. **Rapporten er en skabelon/preview.** Impact, remediation og company solutions udfyldes manuelt; der er ikke en fuld automatisk rapportpipeline.
+9. **Der mangler samlet deployment og CI.** Der findes ikke docker-compose, ét startscript eller GitHub Actions-workflow endnu.
+10. **Firefox kan ikke bruges direkte med mTLS-proxyen.** Brug `curl` med proxy- og certifikatflags til lokale tests.
 
 ## Næste skridt
 
-1. Løs PR #9 sikkert mod den nyeste `main`, med review-gaten intakt.
-2. Tilføj port-/socket-baseret scope og enforcement i database, proxy og tests, før Juice Shop-scope aktiveres.
-3. Tilføj GUI-flow til engagement, scope-anmodning og operator-godkendelse, inklusive relation mellem customer og engagement.
-4. Kør derefter én kontrolleret lokal HTTP-test af Juice Shop gennem ScopeSentry og verificér audit-loggen.
+1. Kør migration `002_scope_ports.sql` i det lokale database og opret Juice Shop-engagement samt scope-anmodning for `127.0.0.1:3001` som `pending_approval`.
+2. Godkend scope-posten som operator med tidsstempel, opret worker-certifikat med scope-SID’et og start ScopeSentry med et scope-snapshot der inkluderer porten.
+3. Kør én almindelig HTTP-request gennem proxyen og kontrollér både svaret og audit-loggens `target_host`, `target_ip` og `target_port`.
+4. Tilføj GUI-flow til engagement, scope-anmodning og operator-godkendelse, inklusive relation mellem customer og engagement.
 5. Implementér worker-udførelse og netværksisolering for task-containere.
 6. Integrér findings/evidence med worker flows og afklar håndteringen af `DuplicateTriage`.
 7. Tilføj skill Markdown-viewer, CI, docker-compose/startscript og hardware WebAuthn-test.
@@ -207,6 +206,7 @@ Ved en eksisterende database skal `createdb` og hele `db/schema.sql` ikke køres
 
 ```bash
 psql -d hugin -f db/migrations/001_customers.sql
+psql -d hugin -f db/migrations/002_scope_ports.sql
 ```
 
 Ved en helt ny database kan quickstart-trinnene i `README.md` bruges.

@@ -13,6 +13,7 @@ type AuditEvent struct {
 	SourceWorkerID string    `json:"source_worker_id,omitempty"`
 	TargetHost     string    `json:"target_host,omitempty"`
 	TargetIP       string    `json:"target_ip,omitempty"`
+	TargetPort     int       `json:"target_port,omitempty"`
 	MatchedSID     string    `json:"matched_sid,omitempty"`
 	Decision       string    `json:"decision"`
 	Reason         string    `json:"reason,omitempty"`

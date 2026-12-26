@@ -22,6 +22,7 @@ CREATE TABLE scope_registry (
     engagement_id UUID NOT NULL REFERENCES engagements(id) ON DELETE CASCADE,
     pattern TEXT NOT NULL,
     scope_type TEXT NOT NULL CHECK (scope_type IN ('domain', 'cidr', 'ip')),
+    port INTEGER CHECK (port BETWEEN 1 AND 65535),
     status TEXT NOT NULL DEFAULT 'requested' CHECK (status IN ('requested', 'pending_approval', 'active', 'denied', 'revoked')),
     requested_by TEXT NOT NULL,
     approved_by TEXT,
@@ -32,6 +33,9 @@ CREATE TABLE scope_registry (
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     CONSTRAINT active_scope_has_approval CHECK (
         status <> 'active' OR (approved_by IS NOT NULL AND approved_at IS NOT NULL)
+    ),
+    CONSTRAINT active_scope_has_port CHECK (
+        status <> 'active' OR port IS NOT NULL
     )
 );
 
@@ -53,6 +57,7 @@ CREATE TABLE audit_logs (
     source_worker_id TEXT,
     target_host TEXT,
     target_ip TEXT,
+    target_port INTEGER CHECK (target_port BETWEEN 1 AND 65535),
     matched_sid UUID REFERENCES scope_registry(sid),
     decision TEXT NOT NULL CHECK (decision IN ('ALLOWED', 'DENIED', 'REJECTED')),
     reason TEXT,
