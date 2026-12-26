@@ -74,6 +74,13 @@ INSERT INTO customers (name, description, scope_summary)
 VALUES (%s, %s, %s)
 """
 
+INSERT_ENGAGEMENT_QUERY = """
+INSERT INTO engagements (name, description, status)
+VALUES (%s, %s, %s)
+"""
+
+ENGAGEMENT_STATUSES = {"planned", "active", "completed", "archived"}
+
 MAX_SKILL_BYTES = 1_000_000
 
 TEMPLATES = {
@@ -146,8 +153,26 @@ TEMPLATES = {
 </div>
 {% endblock %}
 """,
+    "engagement_form.html": """<h2>Create engagement</h2>
+<form method="post" action="/engagements">
+  {% if return_to %}<input type="hidden" name="return_to" value="{{ return_to }}">{% endif %}
+  <label>Name <input name="name" required></label>
+  <label>Description <textarea name="description" rows="3"></textarea></label>
+  <label>Status
+    <select name="status">
+      <option value="planned" selected>Planned</option>
+      <option value="active">Active</option>
+      <option value="completed">Completed</option>
+      <option value="archived">Archived</option>
+    </select>
+  </label>
+  <button type="submit">Create engagement</button>
+</form>
+""",
     "engagements.html": """{% extends "base.html" %}
 {% block content %}
+{% include "engagement_form.html" %}
+<h2>Existing engagements</h2>
 <table>
   <thead><tr><th>Name</th><th>ID</th><th>Status</th><th>Scopes</th><th>Created</th></tr></thead>
   <tbody>
@@ -184,6 +209,9 @@ TEMPLATES = {
 """,
     "task.html": """{% extends "base.html" %}
 {% block content %}
+{% set return_to = "/tasks" %}
+{% include "engagement_form.html" %}
+<h2>Plan task</h2>
 <form method="get" action="/tasks/plan">
   <label>Engagement
     <select name="engagement_id" required>
@@ -454,6 +482,24 @@ def create_customer(
 @app.get("/engagements", response_class=HTMLResponse)
 def engagements() -> HTMLResponse:
     return render("engagements.html", title="Engagements", rows=fetch_all(ENGAGEMENTS_QUERY))
+
+
+@app.post("/engagements", response_class=HTMLResponse)
+def create_engagement(
+    name: str = Form(...),
+    description: str = Form(""),
+    status: str = Form("planned"),
+    return_to: str = Form(""),
+) -> HTMLResponse:
+    name = name.strip()
+    description = description.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Engagement name is required")
+    if status not in ENGAGEMENT_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid engagement status")
+    execute(INSERT_ENGAGEMENT_QUERY, (name, description, status))
+    destination = "/tasks" if return_to == "/tasks" else "/engagements"
+    return RedirectResponse(url=destination, status_code=303)
 
 
 @app.get("/findings", response_class=HTMLResponse)

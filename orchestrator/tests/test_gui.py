@@ -124,6 +124,14 @@ def test_engagements(client):
     response = client.get("/engagements", auth=("operator", "test-password"))
     assert response.status_code == 200
     assert "Test engagement" in response.text
+    assert "Create engagement" in response.text
+
+
+def test_task_page_has_create_engagement_form(client):
+    response = client.get("/tasks", auth=("operator", "test-password"))
+    assert response.status_code == 200
+    assert 'action="/engagements"' in response.text
+    assert 'value="/tasks"' in response.text
 
 
 def test_findings(client):
@@ -247,6 +255,39 @@ def test_create_customer(client, monkeypatch):
     assert response.status_code == 200
     assert calls
     assert calls[0][1] == ("Acme", "Customer", "example.com")
+
+
+def test_create_engagement(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(gui, "execute", lambda query, params=(): calls.append((query, params)))
+    response = client.post(
+        "/engagements",
+        data={
+            "name": "JuiceShop",
+            "description": "Local test",
+            "status": "planned",
+            "return_to": "/tasks",
+        },
+        auth=("operator", "test-password"),
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/tasks"
+    assert calls == [
+        (gui.INSERT_ENGAGEMENT_QUERY, ("JuiceShop", "Local test", "planned"))
+    ]
+
+
+def test_create_engagement_rejects_invalid_status(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(gui, "execute", lambda query, params=(): calls.append((query, params)))
+    response = client.post(
+        "/engagements",
+        data={"name": "JuiceShop", "status": "invalid"},
+        auth=("operator", "test-password"),
+    )
+    assert response.status_code == 400
+    assert not calls
 
 
 def test_reports_page(client):
