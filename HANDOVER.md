@@ -10,7 +10,7 @@ Der er ikke udført scanning eller test mod eksterne kundedomæner som en del af
 
 ## Status på `main`
 
-Ved denne opdatering var `origin/main` på merge-commit `dcc17ab` (PR #17 er merged). Skills-UI er forbedret, og persistent agent-aktivitet/worker-telemetri tilføjes med denne ændring; den lokale proxytest og fuld worker-deployment afventer stadig.
+Ved denne opdatering var `origin/main` på merge-commit `e470d7e` (PR #18 er merged). Persistent agent-aktivitet/worker-telemetri er implementeret; standard-Orchestrator kræver nu eksplicit `HUGIN_TELEMETRY_ENABLED=1`, så tests ikke utilsigtet kræver telemetritabeller. Den lokale proxytest og fuld worker-deployment afventer stadig.
 
 - [PR #1](https://github.com/Ulreg/hugin/pull/1): initielt framework med database, proxy, orchestrator, skills, tests og dokumentation. Merged.
 - [PR #2](https://github.com/Ulreg/hugin/pull/2): Tier 3 prefilter integreret i error classification. Merged.
@@ -29,6 +29,7 @@ Ved denne opdatering var `origin/main` på merge-commit `dcc17ab` (PR #17 er mer
 - [PR #15](https://github.com/Ulreg/hugin/pull/15): oprettelse af engagements i GUI'en. Merged.
 - [PR #16](https://github.com/Ulreg/hugin/pull/16): scope-anmodning og operator-godkendelse i GUI'en. Merged.
 - [PR #17](https://github.com/Ulreg/hugin/pull/17): forbedret skill-review og Markdown-visning. Merged.
+- [PR #18](https://github.com/Ulreg/hugin/pull/18): persistent agent-aktivitet og worker-telemetri. Merged.
 
 ## Arkitektur
 
@@ -127,9 +128,9 @@ PR #9 ændrer filudvælgelsen til kun at indlæse `SKILL.md` og er merged uden a
 
 ## Verificeret status
 
-På agent-telemetri-branchen er følgende kontroller kørt:
+På telemetry-testfix-branchen er følgende kontroller kørt:
 
-- `cd orchestrator && PYTHONPATH=. pytest -q`: **70 passed**
+- `cd orchestrator && PYTHONPATH=. pytest -q`: **72 passed**
 - `cd proxy && go test ./...`: bestået
 - `cd proxy && go vet ./...`: bestået
 
@@ -173,6 +174,7 @@ Scope-anmodning/godkendelse og worker-opsætning for Juice Shop afventer lokal g
 - En hostname kræver både godkendt domæne og godkendt IP/CIDR for alle resolverede IP-adresser.
 - Worker-certifikater binder task til scope-SIDs via `scope://` URI SANs og er kortlivede.
 - Agent-aktivitet gemmes som append-only events; worker-heartbeats opdaterer aktuel status og markeres stale efter 30 sekunder.
+- Standard-Orchestrator bruger no-op-telemetri medmindre `HUGIN_TELEMETRY_ENABLED=1`; GUI og worker-API bruger den konfigurerede PostgreSQL-store.
 - GUI-scope-beslutninger bruger Basic Auth og eksplicit bekræftelse af den præcise pending-række.
 - De separate WebAuthn-challenges binder til canonicaliseret scope-request og er single-use.
 - Skills kræver review; upload alene aktiverer ikke en skill.

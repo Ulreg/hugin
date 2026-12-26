@@ -15,7 +15,7 @@ A scope starts as `requested` or `pending_approval`. An operator decision moves 
 
 ## Agent telemetry
 
-The orchestrator appends task lifecycle events (`ready`, `running`, `completed`, and `failed`) to `activity_events`. Workers can periodically report `idle`, `running`, `error`, or `stopped` heartbeats through the token-protected `/worker-api/heartbeats` endpoint. The current heartbeat is upserted in `worker_heartbeats`, while every heartbeat remains in the activity log. The Activity page derives each task's current status from its newest task event and marks heartbeats older than 30 seconds as `stale`.
+When `HUGIN_TELEMETRY_ENABLED=1`, the orchestrator appends task lifecycle events (`ready`, `running`, `completed`, and `failed`) to `activity_events`. GUI planning and the worker heartbeat API use the configured PostgreSQL telemetry store and require migration `003_agent_telemetry.sql`. Workers can periodically report `idle`, `running`, `error`, or `stopped` heartbeats through the token-protected `/worker-api/heartbeats` endpoint. The current heartbeat is upserted in `worker_heartbeats`, while every heartbeat remains in the activity log. The Activity page derives each task's current status from its newest task event and marks heartbeats older than 30 seconds as `stale`.
 
 ## Network enforcement
 
